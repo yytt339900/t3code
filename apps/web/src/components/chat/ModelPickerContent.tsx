@@ -398,7 +398,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const { resolvedEnvironmentId, accountPoolEnabled, accountPoolPinnedInstances } =
     useEnvironmentAccountPoolSettings(props.environmentId);
   const updateEnvironmentSettings = useUpdateEnvironmentSettings(resolvedEnvironmentId);
-  const poolPickerActive = accountPoolEnabled && onToggleModel === undefined;
+  const poolPickerActive = accountPoolEnabled;
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
