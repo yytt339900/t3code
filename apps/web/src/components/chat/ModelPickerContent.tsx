@@ -395,10 +395,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   useLayoutEffect(() => registerModelPickerContent(), []);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
-  const { accountPoolEnabled, accountPoolPinnedInstances } = useEnvironmentAccountPoolSettings(
-    props.environmentId,
-  );
-  const updateEnvironmentSettings = useUpdateEnvironmentSettings(props.environmentId);
+  const { resolvedEnvironmentId, accountPoolEnabled, accountPoolPinnedInstances } =
+    useEnvironmentAccountPoolSettings(props.environmentId);
+  const updateEnvironmentSettings = useUpdateEnvironmentSettings(resolvedEnvironmentId);
   const poolPickerActive = accountPoolEnabled && onToggleModel === undefined;
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,

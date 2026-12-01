@@ -549,11 +549,16 @@ export function useEnvironmentModelPreferences(environmentId: EnvironmentId | nu
 }
 
 export function useEnvironmentAccountPoolSettings(environmentId: EnvironmentId | null) {
+  const primaryEnvironmentId = usePrimaryEnvironment()?.environmentId ?? null;
+  const resolvedEnvironmentId = environmentId ?? primaryEnvironmentId;
   const settings = useAtomValue(
-    environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
+    resolvedEnvironmentId
+      ? serverEnvironment.settingsValueAtom(resolvedEnvironmentId)
+      : primaryServerSettingsAtom,
   );
   const resolved = settings ?? DEFAULT_SERVER_SETTINGS;
   return {
+    resolvedEnvironmentId,
     accountPoolEnabled: resolved.accountPoolEnabled,
     accountPoolStrategy: resolved.accountPoolStrategy,
     accountPoolPinnedInstances: resolved.accountPoolPinnedInstances,
