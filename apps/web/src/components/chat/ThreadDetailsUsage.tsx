@@ -19,7 +19,7 @@ import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { useEnvironmentAccountPoolSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
@@ -71,6 +71,98 @@ export function ThreadDetailsUsage({
   const gt = useGT();
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
+  const { accountPoolEnabled, accountPoolPinnedInstances } =
+    useEnvironmentAccountPoolSettings(environmentId);
+  const activeProvider =
+    providerInstanceId === null
+      ? undefined
+      : providers.find((provider) => provider.instanceId === providerInstanceId);
+  const sameDriverProviders =
+    accountPoolEnabled && activeProvider !== undefined
+      ? providers.filter(
+          (provider) => provider.driver === activeProvider.driver && provider.enabled,
+        )
+      : [];
+
+  if (sameDriverProviders.length >= 2 && activeProvider !== undefined) {
+    const pinnedId = accountPoolPinnedInstances[activeProvider.driver];
+    const accountEntries = sameDriverProviders
+      .map((peer) => ({
+        peer,
+        resolved: resolveThreadDetailsLimits(peer.instanceId, model, providers, sources, now),
+        quotas: resolveThreadHttpQuotas(peer.instanceId, sources),
+      }))
+      .filter((entry) => entry.resolved !== null || entry.quotas.length > 0);
+
+    if (accountEntries.length === 0) return null;
+
+    return (
+      <ThreadDetailsSection
+        headingId="thread-details-usage-heading"
+        title={gt("Usage limits")}
+        showHeading={false}
+      >
+        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+          {accountEntries.map(({ peer, resolved: peerResolved, quotas: peerQuotas }, index) => {
+            const isActive = peer.instanceId === providerInstanceId;
+            const isPinned = pinnedId === peer.instanceId;
+            const label = peer.displayName ?? peer.instanceId;
+            return (
+              <div key={peer.instanceId} className="col-span-3 grid grid-cols-subgrid">
+                <div
+                  className={cn(
+                    "col-span-3 flex items-center justify-between gap-2 px-2.5 pb-0.5 text-2xs",
+                    index > 0 ? "mt-1 border-t border-border/50 pt-1.5" : "pt-0.5",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex min-w-0 items-center gap-1.5 truncate font-medium",
+                      isActive ? "text-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        isActive ? "bg-primary" : "bg-muted-foreground/40",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{label}</span>
+                  </span>
+                  {isPinned ? (
+                    <span className="shrink-0 text-3xs text-primary">{gt("Pinned")}</span>
+                  ) : isActive ? (
+                    <span className="shrink-0 text-3xs text-muted-foreground">{gt("Active")}</span>
+                  ) : null}
+                </div>
+                {peerResolved?.kind === "pool" ? (
+                  peerResolved.windows.map((window) => (
+                    <PoolRow key={`${peer.instanceId}:${window.id}`} window={window} now={now} />
+                  ))
+                ) : peerResolved?.limits.needsUsageAccess ? (
+                  <UsageAccessRow
+                    environmentId={environmentId}
+                    instanceId={peer.instanceId}
+                    providers={providers}
+                  />
+                ) : (
+                  peerResolved &&
+                  (peerQuotas.length === 0 || limitsNotice(peerResolved.limits) === null) && (
+                    <InstanceRows limits={peerResolved.limits} now={now} />
+                  )
+                )}
+                {peerQuotas.map(({ key, accountLabel, window }) => (
+                  <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </ThreadDetailsSection>
+    );
+  }
+
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
   if (!resolved && quotas.length === 0) return null;
