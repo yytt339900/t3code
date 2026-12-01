@@ -868,6 +868,34 @@ const make = Effect.gen(function* () {
       const enabledProviders = allProviders.filter((provider) =>
         resolveProjectProviderInstanceEnabled(current, projectId, provider.instanceId),
       );
+      const requestedProvider = enabledProviders.find(
+        (provider) => provider.instanceId === command.modelSelection.instanceId,
+      );
+      const pinnedInstanceId =
+        requestedProvider === undefined
+          ? undefined
+          : current.accountPoolPinnedInstances[requestedProvider.driver];
+      if (pinnedInstanceId !== undefined) {
+        const pinnedProvider = enabledProviders.find(
+          (provider) =>
+            provider.instanceId === pinnedInstanceId &&
+            provider.driver === requestedProvider?.driver &&
+            provider.enabled &&
+            provider.status === "ready",
+        );
+        if (pinnedProvider !== undefined) {
+          if (pinnedInstanceId === command.modelSelection.instanceId) {
+            return command;
+          }
+          return {
+            ...command,
+            modelSelection: {
+              ...command.modelSelection,
+              instanceId: pinnedInstanceId,
+            },
+          };
+        }
+      }
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const selectedInstanceId = selectBestPooledInstance({
         providers: enabledProviders,

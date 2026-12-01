@@ -21,6 +21,7 @@ import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useEnvironmentAccountPoolSettings } from "~/hooks/useSettings";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
@@ -182,8 +183,17 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerLabel = selectedModel
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
+  const { accountPoolEnabled, accountPoolPinnedInstances } = useEnvironmentAccountPoolSettings(
+    props.environmentId,
+  );
+  const isActiveDriverPooledAuto =
+    accountPoolEnabled &&
+    activeEntry !== null &&
+    accountPoolPinnedInstances[activeEntry.driverKind] === undefined;
   const showInstanceBadge =
-    activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+    activeEntry !== null &&
+    !isActiveDriverPooledAuto &&
+    shouldShowInstanceBadge(activeEntry, props.instanceEntries);
 
   const setIsMenuOpen = (open: boolean) => {
     props.onOpenChange?.(open);

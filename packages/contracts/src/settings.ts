@@ -1536,6 +1536,9 @@ export const ServerSettings = Schema.Struct({
   accountPoolStrategy: Schema.Literals(["quota_aware", "priority"]).pipe(
     Schema.withDecodingDefault(Effect.succeed("quota_aware" as const)),
   ),
+  accountPoolPinnedInstances: Schema.Record(Schema.String, ProviderInstanceId).pipe(
+    Schema.withDecodingDefault(Effect.succeed({} as Record<string, ProviderInstanceId>)),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2004,6 +2007,7 @@ export const ServerSettingsPatch = Schema.Struct({
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   accountPoolEnabled: Schema.optionalKey(Schema.Boolean),
   accountPoolStrategy: Schema.optionalKey(Schema.Literals(["quota_aware", "priority"])),
+  accountPoolPinnedInstances: Schema.optionalKey(Schema.Record(Schema.String, ProviderInstanceId)),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),

@@ -58,9 +58,12 @@ import {
   shortcutLabelForCommand,
 } from "../../keybindings";
 import {
+  useEnvironmentAccountPoolSettings,
   useEnvironmentModelPreferences,
   useToggleEnvironmentModelFavorite,
+  useUpdateEnvironmentSettings,
 } from "~/hooks/useSettings";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
@@ -392,6 +395,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   useLayoutEffect(() => registerModelPickerContent(), []);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
+  const { accountPoolEnabled, accountPoolPinnedInstances } = useEnvironmentAccountPoolSettings(
+    props.environmentId,
+  );
+  const updateEnvironmentSettings = useUpdateEnvironmentSettings(props.environmentId);
+  const poolPickerActive = accountPoolEnabled && onToggleModel === undefined;
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
@@ -561,6 +569,41 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const canOpenProviderSetup = onOpenProviderSetup !== undefined;
 
   const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
+  const visiblePoolEntries = instanceEntries.filter(isProviderInstancePickerVisible);
+  const pooledGroupByDriver = (() => {
+    const groups = new Map<
+      ProviderDriverKind,
+      {
+        readonly members: ReadonlyArray<ProviderInstanceEntry>;
+        readonly representative: ProviderInstanceEntry;
+      }
+    >();
+    if (!poolPickerActive) {
+      return groups;
+    }
+    const byDriver = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();
+    for (const entry of visiblePoolEntries) {
+      const existing = byDriver.get(entry.driverKind);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        byDriver.set(entry.driverKind, [entry]);
+      }
+    }
+    for (const [driverKind, members] of byDriver) {
+      if (members.length < 2) continue;
+      const pinnedId = accountPoolPinnedInstances[driverKind];
+      const representative =
+        (pinnedId !== undefined
+          ? members.find((entry) => entry.instanceId === pinnedId)
+          : undefined) ??
+        members.find((entry) => entry.instanceId === props.activeInstanceId) ??
+        members.find(isProviderInstancePickerReady) ??
+        members[0]!;
+      groups.set(driverKind, { members, representative });
+    }
+    return groups;
+  })();
   const matchesLockedProvider = (
     entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
   ): boolean => {
@@ -590,15 +633,34 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const flatModels = (() => {
     const out: ModelPickerItem[] = [];
     const seenKeys = new Set<string>();
-    for (const [instanceId, models] of modelOptionsByInstance) {
+    const seenPooledDriverModels = new Set<string>();
+    // Process representative instances first so shared pooled models bind to them.
+    const orderedInstances = [...modelOptionsByInstance.entries()].toSorted(
+      ([leftId], [rightId]) => {
+        const leftEntry = entryByInstanceId.get(leftId);
+        const rightEntry = entryByInstanceId.get(rightId);
+        const leftIsRep =
+          leftEntry !== undefined &&
+          pooledGroupByDriver.get(leftEntry.driverKind)?.representative.instanceId === leftId;
+        const rightIsRep =
+          rightEntry !== undefined &&
+          pooledGroupByDriver.get(rightEntry.driverKind)?.representative.instanceId === rightId;
+        if (leftIsRep === rightIsRep) return 0;
+        return leftIsRep ? -1 : 1;
+      },
+    );
+    for (const [instanceId, models] of orderedInstances) {
       const entry = entryByInstanceId.get(instanceId);
       if (!entry) {
         continue;
       }
+      const isPooledDriver = pooledGroupByDriver.has(entry.driverKind);
       for (const model of models) {
         const key = modelPickerModelKey(instanceId, model.slug);
+        const pooledKey = `${entry.driverKind}:${model.slug}`;
         if (
           seenKeys.has(key) ||
+          (isPooledDriver && seenPooledDriverModels.has(pooledKey)) ||
           !shouldIncludeModelPickerOption({
             entry,
             option: model,
@@ -609,6 +671,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           continue;
         }
         seenKeys.add(key);
+        if (isPooledDriver) {
+          seenPooledDriverModels.add(pooledKey);
+        }
         out.push({
           slug: model.slug,
           name: model.name,
@@ -681,7 +746,27 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return disabled;
   })();
   const sidebarInstanceEntries = (() => {
-    const enabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
+    const rawEnabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
+    const enabledEntries = (() => {
+      if (!poolPickerActive) {
+        return rawEnabledEntries;
+      }
+      const seenDrivers = new Set<ProviderDriverKind>();
+      const collapsed: ProviderInstanceEntry[] = [];
+      for (const entry of rawEnabledEntries) {
+        const group = pooledGroupByDriver.get(entry.driverKind);
+        if (group === undefined) {
+          collapsed.push(entry);
+          continue;
+        }
+        if (seenDrivers.has(entry.driverKind)) {
+          continue;
+        }
+        seenDrivers.add(entry.driverKind);
+        collapsed.push(group.representative);
+      }
+      return collapsed;
+    })();
     if (!isLocked) {
       return enabledEntries;
     }
@@ -695,6 +780,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }
     }
     return [...available, ...disabled];
+  })();
+  const effectiveSelectedInstanceId: ProviderInstanceId | "favorites" = (() => {
+    if (!poolPickerActive || selectedInstanceId === "favorites") {
+      return selectedInstanceId;
+    }
+    const entry = entryByInstanceId.get(selectedInstanceId);
+    if (!entry) return selectedInstanceId;
+    const group = pooledGroupByDriver.get(entry.driverKind);
+    return group ? group.representative.instanceId : selectedInstanceId;
   })();
   const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
@@ -716,23 +810,38 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }));
     }
 
+    const selectedTabEntry =
+      effectiveSelectedInstanceId === "favorites"
+        ? undefined
+        : entryByInstanceId.get(effectiveSelectedInstanceId);
+    const selectedPooledDriver =
+      poolPickerActive &&
+      selectedTabEntry !== undefined &&
+      pooledGroupByDriver.has(selectedTabEntry.driverKind)
+        ? selectedTabEntry.driverKind
+        : null;
+
     if (lockedProvider !== null) {
       result = result.filter((m) => matchesLockedProvider(m));
-      if (selectedInstanceId === "favorites") {
+      if (effectiveSelectedInstanceId === "favorites") {
         result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
+      } else if (selectedPooledDriver !== null) {
+        result = result.filter((m) => m.driverKind === selectedPooledDriver);
       } else {
-        result = result.filter((m) => m.instanceId === selectedInstanceId);
+        result = result.filter((m) => m.instanceId === effectiveSelectedInstanceId);
       }
-    } else if (selectedInstanceId === "favorites") {
+    } else if (effectiveSelectedInstanceId === "favorites") {
       result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
+    } else if (selectedPooledDriver !== null) {
+      result = result.filter((m) => m.driverKind === selectedPooledDriver);
     } else {
-      result = result.filter((m) => m.instanceId === selectedInstanceId);
+      result = result.filter((m) => m.instanceId === effectiveSelectedInstanceId);
     }
 
     return sortProviderModelItems(result, {
       favoriteModelKeys: favoritesSet,
-      groupFavorites: selectedInstanceId !== "favorites",
-      instanceOrder: selectedInstanceId === "favorites" ? instanceOrder : [],
+      groupFavorites: effectiveSelectedInstanceId !== "favorites",
+      instanceOrder: effectiveSelectedInstanceId === "favorites" ? instanceOrder : [],
     });
   })();
 
@@ -808,7 +917,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   })();
 
   const selectedEntry =
-    selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+    effectiveSelectedInstanceId === "favorites"
+      ? undefined
+      : entryByInstanceId.get(effectiveSelectedInstanceId);
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -886,9 +997,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     keybindings,
     props.terminalOpen,
   );
+  const badgeBasisEntries = poolPickerActive ? sidebarInstanceEntries : instanceEntries;
   const badgedInstanceIds = new Set(
     instanceEntries
-      .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
+      .filter((entry) => {
+        if (poolPickerActive) {
+          const group = pooledGroupByDriver.get(entry.driverKind);
+          if (group !== undefined) {
+            return accountPoolPinnedInstances[entry.driverKind] !== undefined;
+          }
+        }
+        return shouldShowInstanceBadge(entry, badgeBasisEntries);
+      })
       .map((entry) => entry.instanceId),
   );
   const modelListExtraData = {
@@ -979,7 +1099,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       >
         {showSidebar && (
           <ModelPickerSidebar
-            selectedInstanceId={selectedInstanceId}
+            selectedInstanceId={effectiveSelectedInstanceId}
             onSelectInstance={handleSelectInstance}
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
@@ -1254,6 +1374,80 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {(() => {
+              if (!poolPickerActive || isSearching || selectedEntry === undefined) {
+                return null;
+              }
+              const group = pooledGroupByDriver.get(selectedEntry.driverKind);
+              if (group === undefined || group.members.length < 2) {
+                return null;
+              }
+              const pinnedInstanceId = accountPoolPinnedInstances[selectedEntry.driverKind];
+              const pinnedMember =
+                pinnedInstanceId !== undefined
+                  ? group.members.find((member) => member.instanceId === pinnedInstanceId)
+                  : undefined;
+              const currentValue = pinnedMember ? pinnedMember.instanceId : "__auto__";
+              const currentLabel = pinnedMember
+                ? pinnedMember.displayName
+                : gt("Auto ({count} accounts)", { count: group.members.length });
+              return (
+                <div
+                  className="flex items-center justify-between gap-2 border-t border-border/70 px-2.5 py-1.5 text-xs"
+                  onMouseDown={(event) => event.stopPropagation()}
+                >
+                  <span className="shrink-0 text-muted-foreground">
+                    <T>Route</T>
+                  </span>
+                  <Select
+                    value={currentValue}
+                    onValueChange={(nextValue) => {
+                      if (typeof nextValue !== "string") return;
+                      if (nextValue === "__auto__") {
+                        const nextPinned = { ...accountPoolPinnedInstances };
+                        delete nextPinned[selectedEntry.driverKind];
+                        void updateEnvironmentSettings({
+                          accountPoolPinnedInstances: nextPinned,
+                        });
+                        return;
+                      }
+                      const targetMember = group.members.find(
+                        (member) => member.instanceId === nextValue,
+                      );
+                      if (!targetMember) return;
+                      void updateEnvironmentSettings({
+                        accountPoolPinnedInstances: {
+                          ...accountPoolPinnedInstances,
+                          [selectedEntry.driverKind]: targetMember.instanceId,
+                        },
+                      });
+                      setSelectedInstanceId(targetMember.instanceId);
+                      if (activeEntry?.driverKind === selectedEntry.driverKind && activeModelSlug) {
+                        handleModelSelect(activeModelSlug, targetMember.instanceId);
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      size="xs"
+                      className="w-auto min-w-0 max-w-44"
+                      aria-label={gt("Account route")}
+                    >
+                      <SelectValue>{currentLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      <SelectItem hideIndicator value="__auto__">
+                        {gt("Auto ({count} accounts)", { count: group.members.length })}
+                      </SelectItem>
+                      {group.members.map((member) => (
+                        <SelectItem key={member.instanceId} hideIndicator value={member.instanceId}>
+                          {member.displayName}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
+              );
+            })()}
             {props.listFooter}
           </div>
         </Combobox>

@@ -548,6 +548,18 @@ export function useEnvironmentModelPreferences(environmentId: EnvironmentId | nu
   return resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy);
 }
 
+export function useEnvironmentAccountPoolSettings(environmentId: EnvironmentId | null) {
+  const settings = useAtomValue(
+    environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
+  );
+  const resolved = settings ?? DEFAULT_SERVER_SETTINGS;
+  return {
+    accountPoolEnabled: resolved.accountPoolEnabled,
+    accountPoolStrategy: resolved.accountPoolStrategy,
+    accountPoolPinnedInstances: resolved.accountPoolPinnedInstances,
+  };
+}
+
 export function useEnvironmentSettings<T = UnifiedSettings>(
   environmentId: EnvironmentId,
   selector?: (settings: UnifiedSettings) => T,
