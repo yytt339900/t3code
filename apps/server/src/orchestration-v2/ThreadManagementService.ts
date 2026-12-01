@@ -49,6 +49,8 @@ import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2Pend
 import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { selectBestPooledInstance } from "./AccountPool.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -639,6 +641,7 @@ const make = Effect.gen(function* () {
   const agentScope = yield* AgentScope;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
 
@@ -836,10 +839,72 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const applyAccountPoolSelection = (
+    command: OrchestrationV2ServerCommand,
+  ): Effect.Effect<OrchestrationV2ServerCommand> => {
+    if (Option.isNone(providerRegistry)) {
+      return Effect.succeed(command);
+    }
+    if (command.type !== "thread.create" && command.type !== "delegated_task.request") {
+      return Effect.succeed(command);
+    }
+    if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
+      return Effect.succeed(command);
+    }
+    const registry = providerRegistry.value;
+    return Effect.gen(function* () {
+      const current = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      if (!current.accountPoolEnabled) {
+        return command;
+      }
+      const projectId =
+        command.type === "thread.create"
+          ? command.projectId
+          : yield* orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
+              Effect.map((parent) => parent.thread.projectId),
+              Effect.orElseSucceed(() => null),
+            );
+      const allProviders = yield* registry.getProviders.pipe(Effect.orElseSucceed(() => []));
+      const enabledProviders = allProviders.filter((provider) =>
+        resolveProjectProviderInstanceEnabled(current, projectId, provider.instanceId),
+      );
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const selectedInstanceId = selectBestPooledInstance({
+        providers: enabledProviders,
+        requestedInstanceId: command.modelSelection.instanceId,
+        model: command.modelSelection.model,
+        strategy: current.accountPoolStrategy,
+        nowMs,
+      });
+      if (selectedInstanceId === null || selectedInstanceId === command.modelSelection.instanceId) {
+        return command;
+      }
+      yield* Effect.logInfo("orchestration-v2.account-pool.routed", {
+        commandType: command.type,
+        fromInstanceId: command.modelSelection.instanceId,
+        toInstanceId: selectedInstanceId,
+        model: command.modelSelection.model,
+        strategy: current.accountPoolStrategy,
+      });
+      const routedSelection: ModelSelection = {
+        ...command.modelSelection,
+        instanceId: selectedInstanceId,
+      };
+      return {
+        ...command,
+        modelSelection: routedSelection,
+      };
+    });
+  };
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
-    ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+    applyAccountPoolSelection(command).pipe(
+      Effect.flatMap((effectiveCommand) =>
+        ensureCommandTranscripts(effectiveCommand).pipe(
+          Effect.andThen(assertDispatchTargetEnabled(effectiveCommand)),
+          Effect.andThen(orchestrator.dispatch(effectiveCommand)),
+        ),
+      ),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (

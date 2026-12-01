@@ -560,6 +560,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt("Resume after usage limits")]
       : []),
+    ...(settings.accountPoolEnabled !== DEFAULT_UNIFIED_SETTINGS.accountPoolEnabled
+      ? [gt("Account pool & auto-failover")]
+      : []),
+    ...(settings.accountPoolStrategy !== DEFAULT_UNIFIED_SETTINGS.accountPoolStrategy
+      ? [gt("Account pool strategy")]
+      : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt("Snooze until limits reset")]
       : []),
@@ -743,6 +749,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
+      accountPoolEnabled: DEFAULT_UNIFIED_SETTINGS.accountPoolEnabled,
+      accountPoolStrategy: DEFAULT_UNIFIED_SETTINGS.accountPoolStrategy,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
@@ -2101,6 +2109,64 @@ export function ThreadsSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          serverScoped
+          {...setting("account-pool-enabled")}
+          description={gt(
+            "Automatically pick the best same-provider account by remaining quota for new threads and fail over immediately when a thread hits a usage limit.",
+          )}
+          settingKeys={["accountPoolEnabled"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["accountPoolEnabled"]}
+              checked={settings.accountPoolEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ accountPoolEnabled: Boolean(checked) })
+              }
+              aria-label={gt("Account pool & auto-failover")}
+            />
+          }
+        />
+        {settings.accountPoolEnabled ? (
+          <SettingsRow
+            serverScoped
+            {...setting("account-pool-strategy")}
+            description={gt(
+              "Quota-aware chooses the account with the most remaining quota; Priority keeps your selected account until it hits a limit.",
+            )}
+            settingKeys={["accountPoolStrategy"]}
+            control={
+              <Select
+                value={settings.accountPoolStrategy}
+                onValueChange={(value) => {
+                  if (value === "quota_aware" || value === "priority") {
+                    updateSettings({ accountPoolStrategy: value });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full sm:w-44"
+                  aria-label={gt("Account pool strategy")}
+                >
+                  <SelectValue>
+                    {settings.accountPoolStrategy === "priority"
+                      ? gt("Priority")
+                      : gt("Quota-aware")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem hideIndicator value="quota_aware">
+                    <T>Quota-aware</T>
+                  </SelectItem>
+                  <SelectItem hideIndicator value="priority">
+                    <T>Priority</T>
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       {hasServerTargets ? (

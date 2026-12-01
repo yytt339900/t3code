@@ -1,13 +1,26 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  resolveProjectProviderInstanceEnabled,
+  type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  type AccountPoolStrategy,
+  recordAccountCooldown,
+  selectBestPooledInstance,
+} from "./AccountPool.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -79,6 +92,72 @@ export function limitRecoveryCommand(
   };
 }
 
+export function limitFailoverCommand(input: {
+  readonly thread: ProjectionStore.ProjectionLimitRecoveryCandidate;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly strategy: AccountPoolStrategy;
+  readonly nowMs: number;
+  readonly cooldowns?: Map<string, number>;
+}): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> | null {
+  const { thread, nowMs } = input;
+  if (
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    !thread.latestRunId ||
+    !thread.modelSelection ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.pendingRuntimeRequest !== null
+  ) {
+    return null;
+  }
+  if (typeof thread.usageLimitResetAt === "string") {
+    const resetMs = Date.parse(thread.usageLimitResetAt);
+    if (
+      !Number.isFinite(resetMs) ||
+      resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
+    ) {
+      return null;
+    }
+  }
+  recordAccountCooldown({
+    instanceId: thread.modelSelection.instanceId,
+    resetAtIso: thread.usageLimitResetAt,
+    nowMs,
+    ...(input.cooldowns === undefined ? {} : { cooldowns: input.cooldowns }),
+  });
+  const nextInstanceId = selectBestPooledInstance({
+    providers: input.providers,
+    requestedInstanceId: thread.modelSelection.instanceId,
+    model: thread.modelSelection.model,
+    strategy: input.strategy,
+    nowMs,
+    excludeInstanceIds: [thread.modelSelection.instanceId],
+    ...(input.cooldowns === undefined ? {} : { cooldowns: input.cooldowns }),
+    switchMargin: 0,
+  });
+  if (nextInstanceId === null) {
+    return null;
+  }
+  const identity = `${thread.id}:${thread.latestRunId}:${nextInstanceId}`;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(`limit-failover:${identity}`),
+    messageId: MessageId.make(`limit-failover:${identity}`),
+    threadId: thread.id,
+    modelSelection: {
+      ...thread.modelSelection,
+      instanceId: nextInstanceId,
+    },
+    usageLimitContinuationOfRunId: thread.latestRunId,
+    text: "Continue where you left off.",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+}
+
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("thread.") ||
@@ -93,6 +172,7 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -108,11 +188,48 @@ const makeSweep = Effect.gen(function* () {
     const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
-      autoResume: preferences.autoResumeLimitedThreads,
+      autoResume: preferences.autoResumeLimitedThreads || preferences.accountPoolEnabled,
       snooze: preferences.snoozeLimitedThreads,
     });
+    const allProviders =
+      preferences.accountPoolEnabled && Option.isSome(providerRegistry)
+        ? yield* providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => []))
+        : [];
     let acted = false;
     for (const thread of candidates) {
+      if (preferences.accountPoolEnabled && allProviders.length > 0) {
+        const enabledProviders = allProviders.filter((provider) =>
+          resolveProjectProviderInstanceEnabled(
+            preferences,
+            thread.projectId ?? null,
+            provider.instanceId,
+          ),
+        );
+        const failover = limitFailoverCommand({
+          thread,
+          providers: enabledProviders,
+          strategy: preferences.accountPoolStrategy,
+          nowMs,
+        });
+        if (failover !== null) {
+          acted = true;
+          yield* Effect.logInfo("orchestration-v2.account-pool.failover", {
+            threadId: thread.id,
+            fromInstanceId: thread.modelSelection?.instanceId,
+            toInstanceId: failover.modelSelection?.instanceId,
+            model: failover.modelSelection?.model,
+          });
+          yield* threads.dispatch(failover).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.account-pool.failover-failed", {
+                threadId: thread.id,
+                cause,
+              }),
+            ),
+          );
+          continue;
+        }
+      }
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,

@@ -1,0 +1,315 @@
+import {
+  IsoDateTime,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  isAccountInCooldown,
+  recordAccountCooldown,
+  selectBestPooledInstance,
+} from "./AccountPool.ts";
+import { limitFailoverCommand } from "./UsageLimitRecoveryWorker.ts";
+
+const NOW_MS = Date.parse("2026-12-01T12:00:00.000Z");
+
+function makeProvider(input: {
+  instanceId: string;
+  driver?: string;
+  enabled?: boolean;
+  status?: ServerProvider["status"];
+  models?: ReadonlyArray<string>;
+  windows?: ReadonlyArray<ServerProviderUsageWindow>;
+  unavailable?: boolean;
+}): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(input.instanceId),
+    driver: ProviderDriverKind.make(input.driver ?? "claudeAgent"),
+    enabled: input.enabled ?? true,
+    installed: true,
+    version: "1.0.0",
+    status: input.status ?? "ready",
+    auth: { status: "authenticated" },
+    checkedAt: IsoDateTime.make("2026-12-01T11:59:00.000Z"),
+    models: (input.models ?? ["claude-opus-5-5"]).map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: null,
+    })),
+    slashCommands: [],
+    skills: [],
+    ...(input.windows !== undefined || input.unavailable
+      ? {
+          usageLimits: {
+            checkedAt: IsoDateTime.make("2026-12-01T11:59:00.000Z"),
+            windows: input.windows ?? [],
+            ...(input.unavailable ? { unavailable: { reason: "probeFailed" as const } } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+function makeWindow(input: {
+  id: string;
+  kind: ServerProviderUsageWindow["kind"];
+  usedPercent: number;
+  resetsAt?: string;
+  modelIds?: ReadonlyArray<string>;
+}): ServerProviderUsageWindow {
+  return {
+    id: input.id,
+    kind: input.kind,
+    label: input.id,
+    usedPercent: input.usedPercent,
+    ...(input.resetsAt === undefined ? {} : { resetsAt: IsoDateTime.make(input.resetsAt) }),
+    ...(input.modelIds === undefined ? {} : { modelIds: input.modelIds }),
+  };
+}
+
+describe("AccountPool", () => {
+  it("picks the same-driver instance with the lowest bottleneck utilization in quota_aware mode", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "claudeAgent",
+        windows: [
+          makeWindow({ id: "five_hour", kind: "session", usedPercent: 80 }),
+          makeWindow({ id: "weekly", kind: "weekly", usedPercent: 40 }),
+        ],
+      }),
+      makeProvider({
+        instanceId: "claude-team1",
+        windows: [
+          makeWindow({ id: "five_hour", kind: "session", usedPercent: 25 }),
+          makeWindow({ id: "weekly", kind: "weekly", usedPercent: 30 }),
+        ],
+      }),
+      makeProvider({
+        instanceId: "claude-team2",
+        windows: [
+          makeWindow({ id: "five_hour", kind: "session", usedPercent: 10 }),
+          makeWindow({ id: "weekly", kind: "weekly", usedPercent: 60 }),
+        ],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      strategy: "quota_aware",
+      nowMs: NOW_MS,
+    });
+
+    // claude-team1 bottleneck is 30%, claude-team2 bottleneck is 60%, claudeAgent is 80%.
+    expect(selected).toBe("claude-team1");
+  });
+
+  it("keeps the requested instance when within the hysteresis switch margin", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "claudeAgent",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 24 })],
+      }),
+      makeProvider({
+        instanceId: "claude-team1",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 20 })],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      strategy: "quota_aware",
+      nowMs: NOW_MS,
+    });
+
+    expect(selected).toBe("claudeAgent");
+  });
+
+  it("skips exhausted (100%) and cooled-down accounts and fails over to the next healthy account", () => {
+    const cooldowns = new Map<string, number>();
+    recordAccountCooldown({
+      instanceId: ProviderInstanceId.make("claude-team1"),
+      resetAtIso: "2026-12-01T14:00:00.000Z",
+      nowMs: NOW_MS,
+      cooldowns,
+    });
+    expect(isAccountInCooldown(ProviderInstanceId.make("claude-team1"), NOW_MS, cooldowns)).toBe(
+      true,
+    );
+
+    const providers = [
+      makeProvider({
+        instanceId: "claudeAgent",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 100 })],
+      }),
+      makeProvider({
+        instanceId: "claude-team1",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 10 })],
+      }),
+      makeProvider({
+        instanceId: "claude-team2",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 45 })],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      strategy: "quota_aware",
+      nowMs: NOW_MS,
+      cooldowns,
+    });
+
+    expect(selected).toBe("claude-team2");
+  });
+
+  it("respects excludeInstanceIds during failover and returns null if all accounts are exhausted", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "codex",
+        driver: "codex",
+        models: ["gpt-6.2-sol"],
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 50 })],
+      }),
+      makeProvider({
+        instanceId: "codex-ut",
+        driver: "codex",
+        models: ["gpt-6.2-sol"],
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 100 })],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.2-sol",
+      strategy: "quota_aware",
+      nowMs: NOW_MS,
+      excludeInstanceIds: [ProviderInstanceId.make("codex")],
+    });
+
+    expect(selected).toBeNull();
+  });
+
+  it("ignores windows whose resetsAt is already in the past and ignores other drivers", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "codex",
+        driver: "codex",
+        models: ["gpt-6.2-sol"],
+        windows: [
+          makeWindow({
+            id: "five_hour",
+            kind: "session",
+            usedPercent: 100,
+            resetsAt: "2026-12-01T11:30:00.000Z",
+          }),
+        ],
+      }),
+      makeProvider({
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        models: ["gpt-6.2-sol"],
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 0 })],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.2-sol",
+      strategy: "quota_aware",
+      nowMs: NOW_MS,
+    });
+
+    expect(selected).toBe("codex");
+  });
+
+  it("supports priority strategy by preferring requested if healthy, else first healthy in order", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "claudeAgent",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 100 })],
+      }),
+      makeProvider({
+        instanceId: "claude-team1",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 70 })],
+      }),
+      makeProvider({
+        instanceId: "claude-team2",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 5 })],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      strategy: "priority",
+      nowMs: NOW_MS,
+    });
+
+    expect(selected).toBe("claude-team1");
+  });
+
+  it("produces an immediate failover dispatch command when a thread hits usage_limit and a peer account is available", () => {
+    const cooldowns = new Map<string, number>();
+    const providers = [
+      makeProvider({
+        instanceId: "claudeAgent",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 95 })],
+      }),
+      makeProvider({
+        instanceId: "claude-team1",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 15 })],
+      }),
+    ];
+
+    const command = limitFailoverCommand({
+      thread: {
+        id: ThreadId.make("thread-failover-1"),
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        latestRunId: RunId.make("run-1"),
+        usageLimitResetAt: IsoDateTime.make("2026-12-01T15:00:00.000Z"),
+        archivedAt: null,
+        settledOverride: null,
+        pendingRuntimeRequest: null,
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-01T11:59:30.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-01T11:59:30.000Z"),
+        limitRecovery: null,
+        snoozedUntil: null,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus-5-5",
+          options: [{ id: "effort", value: "high" }],
+        },
+      },
+      providers,
+      strategy: "quota_aware",
+      nowMs: NOW_MS,
+      cooldowns,
+    });
+
+    expect(command).not.toBeNull();
+    expect(command?.type).toBe("message.dispatch");
+    expect(command?.modelSelection?.instanceId).toBe("claude-team1");
+    expect(command?.modelSelection?.model).toBe("claude-opus-5-5");
+    expect(command?.modelSelection?.options).toEqual([{ id: "effort", value: "high" }]);
+    expect(command?.usageLimitContinuationOfRunId).toBe("run-1");
+    expect(isAccountInCooldown(ProviderInstanceId.make("claudeAgent"), NOW_MS, cooldowns)).toBe(
+      true,
+    );
+  });
+});

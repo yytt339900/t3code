@@ -516,6 +516,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "account-pool-enabled",
+    title: msg("Account pool & auto-failover"),
+    to: "/settings/threads",
+    searchTerms: [msg("multi account pool quota aware auto switch failover rate limit")],
+  },
+  {
+    id: "account-pool-strategy",
+    title: msg("Account pool strategy"),
+    to: "/settings/threads",
+    searchTerms: [msg("quota aware priority account pool routing strategy")],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",
