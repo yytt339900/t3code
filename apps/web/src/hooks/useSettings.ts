@@ -624,9 +624,7 @@ function deniedSettingsDescription(environmentLabel: string | null | undefined):
   return environmentLabel == null
     ? m(msg("This connection lacks permission to change settings on the selected environment."))
     : m(
-        msg("This connection lacks permission to change settings on {environments}.", {
-          environments: environmentLabel,
-        }),
+        msg`This connection lacks permission to change settings on ${{ environments: environmentLabel }}.`,
       );
 }
 
@@ -652,12 +650,11 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         type: "error",
         title: m(msg("Setting not saved")),
         description: m(
-          msg("Could not save on {label}: {error}", {
-            label,
+          msg`Could not save on ${{ label }}: ${{
             error:
               (error instanceof Error ? thrownErrorMessage(error, m) : null) ??
               m(msg("The save failed. Try reconnecting and saving again.")),
-          }),
+          }}`,
         ),
       });
     }
@@ -745,9 +742,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
           warnUnsaved(
             deniedLabels.length > 0
               ? m(
-                  msg("This connection lacks permission to change settings on {environments}.", {
-                    environments: deniedLabels.join(", "),
-                  }),
+                  msg`This connection lacks permission to change settings on ${{ environments: deniedLabels.join(", ") }}.`,
                 )
               : targets.size > 0
                 ? m(msg("Update older servers to save this setting."))
@@ -773,12 +768,11 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
               const error = squashAtomCommandFailure(result);
               return [
                 m(
-                  msg("Could not save on {label}: {error}", {
-                    label,
+                  msg`Could not save on ${{ label }}: ${{
                     error:
                       (error instanceof Error ? thrownErrorMessage(error, m) : null) ??
                       m(msg("The save failed. Try reconnecting and saving again.")),
-                  }),
+                  }}`,
                 ),
               ];
             });
@@ -801,7 +795,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
               description: [
                 ...failures,
                 ...(saved.length > 0
-                  ? [m(msg("Saved on {environments}.", { environments: saved.join(", ") }))]
+                  ? [m(msg`Saved on ${{ environments: saved.join(", ") }}.`)]
                   : []),
               ].join("\n"),
             });

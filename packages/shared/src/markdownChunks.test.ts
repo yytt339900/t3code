@@ -11,6 +11,7 @@ import {
   findFootnoteRefChunkIndex,
   joinMarkdownChunks,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  markdownFlowLineLookup,
   prepareMarkdownChunk,
   splitMarkdown,
   withMarkdownDefinitions,
@@ -648,6 +649,12 @@ describe("withMarkdownDefinitions", () => {
     ["a wrapped label with an inline destination", "[release\nnotes]: /first", "/first", ""],
     ["a wrapped label with a next-line destination", "[release\nnotes]:\n  /first", "/first", ""],
     [
+      "a definition after indented code",
+      "    [release notes]: /example\n[release notes]: /first",
+      "/first",
+      "",
+    ],
+    [
       "a title on the next line of the preceding definition",
       '[other]: /other\n  "Other"\n[release notes]: /first',
       "/first",
@@ -672,6 +679,12 @@ describe("withMarkdownDefinitions", () => {
     const rendered = html(withMarkdownDefinitions(chunks[1]!.text, definitions));
     expect(rendered).toContain(`href="${href}"`);
     if (title) expect(rendered).toContain(title);
+  });
+
+  it("ignores definitions after a paragraph continuation and keeps large indented code lookup", () => {
+    expect(splitMarkdown("[a]: /u\n    bar\n[b]: /v").definitions).toBe("[a]: /u");
+    const largeCode = `\t${"a".repeat(17_000)}\n\t~~~\n\nhttps://example.com/demo.mp4`;
+    expect(markdownFlowLineLookup(largeCode)(2)).toBe("indented-code");
   });
 
   it("shares a wrapped label at the Markdown length limit with an escaped bracket", () => {
@@ -876,6 +889,16 @@ describe("chunked Markdown footnotes", () => {
     },
   );
 
+  it.each([" \t", "  \t", "   \t"])(
+    "does not count a footnote-like reference in code indented with %j",
+    (indent) => {
+      const { footnotes } = splitMarkdown(
+        `Filler ${"x".repeat(4100)}\n\nParagraph\n\n${indent}code[^a]\n\n[^a]: note`,
+      );
+      expect(footnotes).toBeUndefined();
+    },
+  );
+
   it("keeps task list offsets exact when footnote seed prefix is prepended", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Section ${i} ${"x".repeat(120)}`).join(
       "\n\n",
@@ -942,6 +965,23 @@ describe("chunked Markdown footnotes", () => {
     const { chunks, footnotes } = splitMarkdown(text);
     expect(chunks.length).toBeGreaterThan(1);
     expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "c", "b"]);
+  });
+
+  it("ignores footnote look-alikes inside inline HTML tags but not between or in malformed tags", () => {
+    const text = [
+      "Before <span\n title='x > [^fake]'>text[^inside]</span > and <span title=\"[^literal]",
+      "",
+      "lead ".repeat(900).trimEnd(),
+      "",
+      "# Real[^real]",
+      "",
+      "[^fake]: Fake note",
+      "[^inside]: Inside note",
+      "[^literal]: Literal note",
+      "[^real]: Real note",
+    ].join("\n");
+
+    expect(splitMarkdown(text).footnotes?.chunkRefs).toEqual([["inside", "literal"], ["real"]]);
   });
 
   it("falls back when footnote definitions exceed the shared cap", () => {
@@ -1012,6 +1052,8 @@ describe("chunked Markdown footnotes", () => {
     ["a list item", "- Item[^a]`"],
     ["a quote", "> Quote[^a]`"],
     ["a thematic break", "***\nText[^a]`"],
+    ["an equals Setext underline", "===\nText[^a]`"],
+    ["a dash Setext underline", "---\nText[^a]`"],
   ])(
     "scans %s that interrupts a paragraph apart from the surrounding code spans",
     (_name, block) => {
