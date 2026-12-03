@@ -2007,7 +2007,9 @@ export const ServerSettingsPatch = Schema.Struct({
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   accountPoolEnabled: Schema.optionalKey(Schema.Boolean),
   accountPoolStrategy: Schema.optionalKey(Schema.Literals(["quota_aware", "priority"])),
-  accountPoolPinnedInstances: Schema.optionalKey(Schema.Record(Schema.String, ProviderInstanceId)),
+  accountPoolPinnedInstances: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.NullOr(ProviderInstanceId)),
+  ),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),

@@ -3,6 +3,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
@@ -19,6 +20,28 @@ import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
   | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
+
+export function threadLimitLabel({
+  id,
+  label,
+  windowDurationMins,
+}: Pick<ServerProviderUsageWindow, "id" | "label" | "windowDurationMins">) {
+  const shortLabel =
+    id === "gemini-5h" || id === "gemini-weekly" ? label.replace(/ · Gemini$/, "") : label;
+  return windowDurationMins === 300
+    ? shortLabel.replace(/^(?:Session|5-hour)(?=$| · )/, "5 hour")
+    : shortLabel;
+}
+
+export function threadPoolLimitLabel({ id, label, members }: LimitPoolWindow) {
+  const fiveHourWindow = members.every(({ window, account }) => {
+    const duration =
+      window.windowDurationMins ??
+      account.limits.windows.find((reported) => reported.id === window.id)?.windowDurationMins;
+    return duration === 300;
+  });
+  return threadLimitLabel({ id, label, windowDurationMins: fiveHourWindow ? 300 : undefined });
+}
 
 // collectLimitAccounts keys its input by environment; the card reads one, so any id serves.
 const CARD_ENVIRONMENT = EnvironmentId.make("thread-details");

@@ -403,6 +403,33 @@ describe("pools", () => {
     expect(collectLimitAccounts(input)).toHaveLength(1);
   });
 
+  it("shows native Gemini limits with the period first and keeps the full report for routing", () => {
+    const local = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { ...window, id: "3p-5h", label: "Claude and GPT models · 5-hour", usedPercent: 100 },
+          { ...window, id: "gemini-5h", label: "Gemini Models · 5-hour" },
+          {
+            ...window,
+            id: "gemini-carbon-weekly",
+            kind: "weekly",
+            label: "Gemini Carbon · Weekly",
+          },
+        ],
+      },
+    });
+    const accounts = collectLimitAccounts(
+      new Map([[EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [local] } }]]),
+    );
+    expect(accounts[0]?.limits.windows.map((entry) => entry.label)).toEqual([
+      "5-hour · Gemini",
+      "Weekly · Gemini Carbon",
+    ]);
+    expect(exhaustedUsageWindow(local, now, "claude-opus-5-5")?.id).toBe("3p-5h");
+  });
+
   it("merges a local Antigravity login with its hub account by Google account fingerprint", () => {
     const antigravity = ProviderDriverKind.make("antigravity");
     const local = provider({

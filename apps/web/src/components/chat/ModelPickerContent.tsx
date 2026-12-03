@@ -47,7 +47,7 @@ import {
   ComboboxItem,
   ComboboxListVirtualized,
 } from "../ui/combobox";
-import { ModelEsque } from "./providerIconUtils";
+import { getDisplayModelName, ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -1068,10 +1068,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const selectedSlug = handleModelSelect(model.slug, model.instanceId);
     if (selectedSlug === null) return;
-    const name = flatModels.find(
+    const selectedItem = flatModels.find(
       (item) => item.slug === selectedSlug && item.instanceId === model.instanceId,
-    )?.name;
-    announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
+    );
+    announce(
+      gt`Model: ${{ name: selectedItem ? getDisplayModelName(selectedItem) : selectedSlug }}`,
+      "model-picker",
+    );
   };
 
   return (
@@ -1390,24 +1393,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               const currentValue = pinnedMember ? pinnedMember.instanceId : "__auto__";
               const currentLabel = pinnedMember
                 ? pinnedMember.displayName
-                : gt("Auto ({count} accounts)", { count: group.members.length });
+                : gt`Auto (${{ count: group.members.length }} accounts)`;
               return (
                 <div
                   className="flex items-center justify-between gap-2 border-t border-border/70 px-2.5 py-1.5 text-xs"
                   onMouseDown={(event) => event.stopPropagation()}
                 >
-                  <span className="shrink-0 text-muted-foreground">
-                    <T>Route</T>
-                  </span>
+                  <span className="shrink-0 text-muted-foreground">{gt`Account route`}</span>
                   <Select
                     value={currentValue}
                     onValueChange={(nextValue) => {
                       if (typeof nextValue !== "string") return;
                       if (nextValue === "__auto__") {
-                        const nextPinned = { ...accountPoolPinnedInstances };
-                        delete nextPinned[selectedEntry.driverKind];
                         void updateEnvironmentSettings({
-                          accountPoolPinnedInstances: nextPinned,
+                          accountPoolPinnedInstances: { [selectedEntry.driverKind]: null },
                         });
                         return;
                       }
@@ -1417,7 +1416,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       if (!targetMember) return;
                       void updateEnvironmentSettings({
                         accountPoolPinnedInstances: {
-                          ...accountPoolPinnedInstances,
                           [selectedEntry.driverKind]: targetMember.instanceId,
                         },
                       });
@@ -1430,13 +1428,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     <SelectTrigger
                       size="xs"
                       className="w-auto min-w-0 max-w-44"
-                      aria-label={gt("Account route")}
+                      aria-label={gt`Account route`}
                     >
                       <SelectValue>{currentLabel}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup align="end" alignItemWithTrigger={false}>
                       <SelectItem hideIndicator value="__auto__">
-                        {gt("Auto ({count} accounts)", { count: group.members.length })}
+                        {gt`Auto (${{ count: group.members.length }} accounts)`}
                       </SelectItem>
                       {group.members.map((member) => (
                         <SelectItem key={member.instanceId} hideIndicator value={member.instanceId}>

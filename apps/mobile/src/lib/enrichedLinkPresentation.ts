@@ -9,6 +9,7 @@ import {
 } from "./composerChipPresentation";
 import type { MessageResolver } from "../i18n/messages";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { resolveModelDisplayName } from "@t3tools/client-runtime/provider-clients";
 import type {
   SelectableMarkdownModel,
   SelectableMarkdownSkill,
@@ -152,17 +153,7 @@ export function buildEnrichedModelReferences(
       )
       .map((model) => {
         const qualifier = model.subProvider?.trim();
-        const label = qualifier
-          ? model.name
-              .replace(
-                new RegExp(
-                  `^${qualifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s*[.:/-]\\s*|\\s+)`,
-                  "iu",
-                ),
-                "",
-              )
-              .trim() || model.name
-          : model.name;
+        const label = resolveModelDisplayName(model);
         return {
           source: formatComposerModelMention(provider.instanceId, model.slug),
           label,

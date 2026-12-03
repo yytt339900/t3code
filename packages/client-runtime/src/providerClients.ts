@@ -7,7 +7,11 @@ import {
 } from "@t3tools/contracts";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
-import { modelShortName } from "@t3tools/provider-core/modelShortName";
+import {
+  modelShortName,
+  stripLeadingModelQualifier,
+  stripLeadingModelTag,
+} from "@t3tools/provider-core/modelShortName";
 import { cursorClient } from "@t3tools/provider-cursor/client";
 import { fxClient } from "@t3tools/provider-fx/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
@@ -83,3 +87,17 @@ export function resolveModelShortName(
   const families = driverKind ? providerClients.get(driverKind)?.modelFamilies : undefined;
   return modelShortName(model.name, families ?? []);
 }
+
+export function resolveModelDisplayName(
+  model: {
+    readonly name: string;
+    readonly shortName?: string | undefined;
+    readonly subProvider?: string | undefined;
+  },
+  options?: { readonly preferShortName?: boolean },
+): string {
+  const name = options?.preferShortName && model.shortName ? model.shortName : model.name;
+  return stripLeadingModelQualifier(name, model.subProvider);
+}
+
+export { stripLeadingModelQualifier, stripLeadingModelTag };

@@ -940,4 +940,33 @@ describe("synchronized mobile model visibility", () => {
       });
     });
   });
+
+  it("strips leading bracketed prefixes from model option labels", () => {
+    const config = {
+      providers: [
+        {
+          instanceId: "qwen",
+          driver: "acpRegistry",
+          displayName: "QwenCloud",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            {
+              slug: "qwen3-coder-plus",
+              name: "[QwenCloud Token Plan] qwen3-coder-plus",
+              isCustom: false,
+              capabilities: null,
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+
+    const [option] = buildModelOptions(config, null, undefined, null);
+    expect(option).toMatchObject({
+      label: "qwen3-coder-plus",
+      shortName: "qwen3-coder-plus",
+    });
+  });
 });

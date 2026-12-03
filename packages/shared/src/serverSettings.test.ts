@@ -657,6 +657,24 @@ describe("serverSettings helpers", () => {
     });
   });
 
+  it("clears a single account route without affecting other providers", () => {
+    const codex = ProviderInstanceId.make("codex-work");
+    const claude = ProviderInstanceId.make("claude-work");
+    const pinned = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      accountPoolPinnedInstances: { codex },
+    });
+    const updated = applyServerSettingsPatch(pinned, {
+      accountPoolPinnedInstances: { claudeAgent: claude },
+    });
+    expect(updated.accountPoolPinnedInstances).toEqual({ codex, claudeAgent: claude });
+
+    const cleared = applyServerSettingsPatch(
+      updated,
+      decodeServerSettingsPatch({ accountPoolPinnedInstances: { codex: null } }),
+    );
+    expect(cleared.accountPoolPinnedInstances).toEqual({ claudeAgent: claude });
+  });
+
   it("upserts and removes usageLimitSources per entry so concurrent edits cannot clobber", () => {
     const hubA = UsageLimitSourceId.make("cliproxy-a");
     const hubB = UsageLimitSourceId.make("cliproxy-b");

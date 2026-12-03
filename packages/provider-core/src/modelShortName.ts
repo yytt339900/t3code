@@ -37,14 +37,38 @@ const VARIANT_WORDS = new Set([
 const VERSION = /^v?\d+(?:\.\d+)*[a-z]?$/i;
 
 const VENDOR_PREFIX = /^[A-Z][\w.&\- ]{0,24}: (?=\S)/;
+const LEADING_BRACKET_PREFIX = /^\s*(?:\[[^[\]]+\]\s*)+(?=\S)/;
+
+/** Drops provider/plan tags such as `[QwenCloud Token Plan] ` when a model name follows. */
+export function stripLeadingModelTag(name: string): string {
+  return name.replace(LEADING_BRACKET_PREFIX, "");
+}
+
+/** Strips leading bracket tags and an optional repeating sub-provider qualifier. */
+export function stripLeadingModelQualifier(
+  name: string,
+  qualifier: string | null | undefined,
+): string {
+  const unbracketed = stripLeadingModelTag(name);
+  const trimmedQualifier = qualifier?.trim();
+  if (!trimmedQualifier) {
+    return unbracketed;
+  }
+
+  const escaped = trimmedQualifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^${escaped}(?:\\s*[.:/-]\\s*|\\s+)`, "iu");
+  return unbracketed.replace(pattern, "").trim() || unbracketed;
+}
 
 export function modelShortName(
   name: string,
   nativeFamilies: ReadonlyArray<string>,
 ): string | undefined {
-  const unprefixed = name.replace(VENDOR_PREFIX, "");
+  const unbracketed = stripLeadingModelTag(name);
+  const unprefixed = unbracketed.replace(VENDOR_PREFIX, "");
   const short =
-    withoutFamily(unprefixed, nativeFamilies) ?? (namesModel(unprefixed) ? unprefixed : name);
+    withoutFamily(unprefixed, nativeFamilies) ??
+    (namesModel(unprefixed) ? unprefixed : unbracketed);
   return short === name ? undefined : short;
 }
 

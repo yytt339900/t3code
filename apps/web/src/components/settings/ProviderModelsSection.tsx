@@ -7,6 +7,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
+import { stripLeadingModelTag } from "@t3tools/client-runtime/provider-clients";
 import { type CustomModelDefinition, normalizeCustomModelSlug } from "@t3tools/shared/model";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -554,6 +555,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const displayName = stripLeadingModelTag(model.name);
   const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
   const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground/90");
   const pickerTooltip = model.isCustom
@@ -603,8 +605,8 @@ const ProviderModelRow = memo(function ProviderModelRow({
           }
           align="start"
         >
-          <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{model.name}</span>
-          {model.name !== model.slug ? (
+          <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{displayName}</span>
+          {displayName !== model.slug ? (
             <code className="truncate font-mono text-2xs text-muted-foreground/70">
               {model.slug}
             </code>

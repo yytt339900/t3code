@@ -567,10 +567,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Resume after usage limits`]
       : []),
     ...(settings.accountPoolEnabled !== DEFAULT_UNIFIED_SETTINGS.accountPoolEnabled
-      ? [gt("Account pool & auto-failover")]
+      ? [gt`Account pool & auto-failover`]
       : []),
     ...(settings.accountPoolStrategy !== DEFAULT_UNIFIED_SETTINGS.accountPoolStrategy
-      ? [gt("Account pool strategy")]
+      ? [gt`Account pool strategy`]
       : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
@@ -2081,9 +2081,7 @@ export function ThreadsSettingsPanel() {
         <SettingsRow
           serverScoped
           {...setting("account-pool-enabled")}
-          description={gt(
-            "Automatically pick the best same-provider account by remaining quota for new threads and fail over immediately when a thread hits a usage limit.",
-          )}
+          description={gt`Choose among accounts from the same provider for new threads and switch accounts automatically when a thread hits a usage limit.`}
           settingKeys={["accountPoolEnabled"]}
           control={
             <ScopedSwitch
@@ -2092,7 +2090,7 @@ export function ThreadsSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ accountPoolEnabled: Boolean(checked) })
               }
-              aria-label={gt("Account pool & auto-failover")}
+              aria-label={gt`Account pool & auto-failover`}
             />
           }
         />
@@ -2100,9 +2098,7 @@ export function ThreadsSettingsPanel() {
           <SettingsRow
             serverScoped
             {...setting("account-pool-strategy")}
-            description={gt(
-              "Quota-aware chooses the account with the most remaining quota; Priority keeps your selected account until it hits a limit.",
-            )}
+            description={gt`Quota-aware chooses the account with the most remaining quota; Priority keeps your selected account until it hits a limit.`}
             settingKeys={["accountPoolStrategy"]}
             control={
               <Select
@@ -2116,20 +2112,18 @@ export function ThreadsSettingsPanel() {
                 <SelectTrigger
                   size="sm"
                   className="w-full sm:w-44"
-                  aria-label={gt("Account pool strategy")}
+                  aria-label={gt`Account pool strategy`}
                 >
                   <SelectValue>
-                    {settings.accountPoolStrategy === "priority"
-                      ? gt("Priority")
-                      : gt("Quota-aware")}
+                    {settings.accountPoolStrategy === "priority" ? gt`Priority` : gt`Quota-aware`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem hideIndicator value="quota_aware">
-                    <T>Quota-aware</T>
+                    {gt`Quota-aware`}
                   </SelectItem>
                   <SelectItem hideIndicator value="priority">
-                    <T>Priority</T>
+                    {gt`Priority`}
                   </SelectItem>
                 </SelectPopup>
               </Select>

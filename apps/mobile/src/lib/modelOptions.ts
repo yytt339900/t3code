@@ -22,7 +22,10 @@ import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import {
+  resolveModelDisplayName,
+  resolveModelShortName,
+} from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
@@ -410,7 +413,7 @@ export function buildModelOptions(
       const shortName = resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
-        label: model.name,
+        label: resolveModelDisplayName(model),
         ...(shortName ? { shortName } : {}),
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,
@@ -480,7 +483,7 @@ export function buildModelOptions(
         : undefined;
       options.set(key, {
         key,
-        label: model?.name ?? fallbackModelSelection.model,
+        label: model ? resolveModelDisplayName(model) : fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,

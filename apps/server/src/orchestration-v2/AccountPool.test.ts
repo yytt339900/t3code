@@ -112,6 +112,29 @@ describe("AccountPool", () => {
     expect(selected).toBe("claude-team1");
   });
 
+  it("scores Gemini accounts independently of Antigravity's Claude and GPT allowance", () => {
+    const model = "gemini-4-carbon";
+    const providers = [10, 55].map((usedPercent, index) =>
+      makeProvider({
+        instanceId: `agy-${index}`,
+        driver: "antigravity",
+        models: [model],
+        windows: [
+          makeWindow({ id: "gemini-5h", kind: "session", usedPercent }),
+          makeWindow({ id: "3p-5h", kind: "session", usedPercent: index === 0 ? 100 : 0 }),
+        ],
+      }),
+    );
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("agy-1"),
+      model,
+      strategy: "quota_aware",
+      nowMs: NOW_MS,
+    });
+    expect(selected).toBe("agy-0");
+  });
+
   it("keeps the requested instance when within the hysteresis switch margin", () => {
     const providers = [
       makeProvider({
@@ -158,7 +181,10 @@ describe("AccountPool", () => {
       }),
       makeProvider({
         instanceId: "claude-team2",
-        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 45 })],
+        windows: [
+          makeWindow({ id: "five_hour", kind: "session", usedPercent: 45 }),
+          makeWindow({ id: "other_models", kind: "weekly", usedPercent: 100, modelIds: [] }),
+        ],
       }),
     ];
 

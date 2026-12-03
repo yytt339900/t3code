@@ -24,15 +24,14 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
-export function exhaustedUsageWindow(
+export function applicableUsageWindows(
   provider: ServerProvider | undefined,
   now: number,
   model?: string,
 ) {
   const windows = provider?.usageLimits?.windows ?? [];
-  const exhausted = windows.filter(
+  const active = windows.filter(
     (window) =>
-      (window.usedPercent ?? 0) >= 100 &&
       (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model === undefined ||
         window.providerIds === undefined ||
@@ -41,17 +40,12 @@ export function exhaustedUsageWindow(
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  if (model === undefined) return exhausted[0];
+  if (model === undefined) return active;
   switch (provider?.driver) {
-    case "cursor": {
-      const api = exhausted.find((window) => window.id === "apiPercentUsed");
-      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
-    }
     case "antigravity": {
       // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
       const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
+      return active.filter((window) => {
         const pool = window.id.match(/^(gemini|3p)-/)?.[1];
         return (
           pool === undefined ||
@@ -65,15 +59,31 @@ export function exhaustedUsageWindow(
       const hasPlanWindows = windows.some(
         (window) => window.id === "primary" || window.id === "secondary",
       );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+      return active.filter((window) => window.id !== "individual" || !hasPlanWindows);
     }
     case "opencode":
-      return exhausted.find(
+      return active.filter(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
     default:
-      return exhausted[0];
+      return active;
   }
+}
+
+export function exhaustedUsageWindow(
+  provider: ServerProvider | undefined,
+  now: number,
+  model?: string,
+) {
+  const exhausted = applicableUsageWindows(provider, now, model).filter(
+    (window) => window.usedPercent >= 100,
+  );
+  if (provider?.driver === "cursor" && model !== undefined) {
+    const api = exhausted.find((window) => window.id === "apiPercentUsed");
+    const auto = exhausted.find((window) => window.id === "autoPercentUsed");
+    return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+  }
+  return exhausted[0];
 }
 
 export function resolveNewThreadModelSelection(input: {
@@ -339,6 +349,21 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   );
 }
 
+function nativeDisplayLimits(driver: ServerProvider["driver"], limits: ServerProviderUsageLimits) {
+  if (driver !== "antigravity") return limits;
+  const windows = limits.windows
+    .filter((window) => window.id.startsWith("gemini-"))
+    .map((window) => {
+      const match = /^(.+) · (5-hour|Weekly)$/.exec(window.label);
+      if (!match) return window;
+      const [, reportedGroup, period] = match;
+      const group =
+        window.id === "gemini-5h" || window.id === "gemini-weekly" ? "Gemini" : reportedGroup;
+      return { ...window, label: `${period} · ${group}` };
+    });
+  return { ...limits, windows };
+}
+
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
@@ -427,7 +452,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
-        limits: provider.usageLimits,
+        limits: nativeDisplayLimits(provider.driver, provider.usageLimits),
       });
     }
   }
@@ -993,7 +1018,10 @@ export function collectProviderUsageLimits(
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
-    const snapshot = { provider, limits: provider.usageLimits };
+    const snapshot = {
+      provider,
+      limits: nativeDisplayLimits(provider.driver, provider.usageLimits),
+    };
     const key = accountKey ?? `instance:${provider.instanceId}`;
     const previous = nativeByAccount.get(key);
     const previousUsable = previous ? limitsNotice(previous.usage.limits) === null : false;

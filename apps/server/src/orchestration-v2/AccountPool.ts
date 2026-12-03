@@ -1,8 +1,6 @@
-import type {
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+
+import { applicableUsageWindows, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 export type AccountPoolStrategy = "quota_aware" | "priority";
 
@@ -46,45 +44,6 @@ function providerSupportsModel(provider: ServerProvider, model: string): boolean
   );
 }
 
-function applicableUsageWindows(
-  provider: ServerProvider,
-  model: string,
-  nowMs: number,
-): ReadonlyArray<ServerProviderUsageWindow> {
-  const limits = provider.usageLimits;
-  if (limits === undefined || limits.unavailable !== undefined || limits.windows.length === 0) {
-    return [];
-  }
-  return limits.windows.filter((window) => {
-    if (window.resetsAt !== undefined) {
-      const resetMs = Date.parse(window.resetsAt);
-      if (Number.isFinite(resetMs) && resetMs <= nowMs) {
-        return false;
-      }
-    }
-    if (window.modelIds !== undefined && window.modelIds.length > 0) {
-      return window.modelIds.includes(model);
-    }
-    return true;
-  });
-}
-
-function isProviderExhausted(
-  provider: ServerProvider,
-  model: string,
-  nowMs: number,
-  cooldowns: ReadonlyMap<string, number> = sharedAccountCooldowns,
-): boolean {
-  if (isAccountInCooldown(provider.instanceId, nowMs, cooldowns)) {
-    return true;
-  }
-  if (provider.usageLimits?.zeroSpendCap === true) {
-    return true;
-  }
-  const windows = applicableUsageWindows(provider, model, nowMs);
-  return windows.some((window) => window.usedPercent >= 100);
-}
-
 interface ProviderQuotaScore {
   readonly bottleneckUsedPercent: number;
   readonly averageUsedPercent: number;
@@ -95,7 +54,9 @@ function scoreProviderQuota(
   model: string,
   nowMs: number,
 ): ProviderQuotaScore {
-  const windows = applicableUsageWindows(provider, model, nowMs);
+  const windows = provider.usageLimits?.unavailable
+    ? []
+    : applicableUsageWindows(provider, nowMs, model);
   if (windows.length === 0) {
     return {
       bottleneckUsedPercent: UNKNOWN_QUOTA_UTILIZATION,
@@ -152,7 +113,8 @@ export function selectBestPooledInstance(
       provider.status === "ready" &&
       !excluded.has(provider.instanceId) &&
       providerSupportsModel(provider, input.model) &&
-      !isProviderExhausted(provider, input.model, input.nowMs, cooldowns),
+      !isAccountInCooldown(provider.instanceId, input.nowMs, cooldowns) &&
+      !exhaustedUsageWindow(provider, input.nowMs, input.model),
   );
 
   if (candidates.length === 0) {

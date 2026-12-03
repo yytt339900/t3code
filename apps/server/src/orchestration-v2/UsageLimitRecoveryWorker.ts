@@ -9,7 +9,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -107,16 +106,16 @@ export function limitFailoverCommand(input: {
     !thread.modelSelection ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled" ||
-    thread.pendingRuntimeRequest !== null
+    thread.pendingRuntimeRequest !== null ||
+    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
   ) {
     return null;
   }
+  const failedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+  if (nowMs - failedAt > MAX_OVERDUE_ARM_MS) return null;
   if (typeof thread.usageLimitResetAt === "string") {
     const resetMs = Date.parse(thread.usageLimitResetAt);
-    if (
-      !Number.isFinite(resetMs) ||
-      resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
-    ) {
+    if (!Number.isFinite(resetMs) || resetMs <= failedAt) {
       return null;
     }
   }
@@ -172,7 +171,7 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -188,12 +187,13 @@ const makeSweep = Effect.gen(function* () {
     const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
-      autoResume: preferences.autoResumeLimitedThreads || preferences.accountPoolEnabled,
+      autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
+      failover: preferences.accountPoolEnabled,
     });
     const allProviders =
-      preferences.accountPoolEnabled && Option.isSome(providerRegistry)
-        ? yield* providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => []))
+      preferences.accountPoolEnabled && candidates.length > 0
+        ? yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => []))
         : [];
     let acted = false;
     for (const thread of candidates) {
@@ -212,22 +212,27 @@ const makeSweep = Effect.gen(function* () {
           nowMs,
         });
         if (failover !== null) {
-          acted = true;
-          yield* Effect.logInfo("orchestration-v2.account-pool.failover", {
-            threadId: thread.id,
-            fromInstanceId: thread.modelSelection?.instanceId,
-            toInstanceId: failover.modelSelection?.instanceId,
-            model: failover.modelSelection?.model,
-          });
-          yield* threads.dispatch(failover).pipe(
+          const accepted = yield* threads.dispatch(failover).pipe(
+            Effect.map((result) =>
+              result.storedEvents.some(({ event }) => event.type === "run.created"),
+            ),
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.account-pool.failover-failed", {
                 threadId: thread.id,
                 cause,
-              }),
+              }).pipe(Effect.as(false)),
             ),
           );
-          continue;
+          if (accepted) {
+            acted = true;
+            yield* Effect.logInfo("orchestration-v2.account-pool.failover", {
+              threadId: thread.id,
+              fromInstanceId: thread.modelSelection?.instanceId,
+              toInstanceId: failover.modelSelection?.instanceId,
+              model: failover.modelSelection?.model,
+            });
+            continue;
+          }
         }
       }
       const command = limitRecoveryCommand(

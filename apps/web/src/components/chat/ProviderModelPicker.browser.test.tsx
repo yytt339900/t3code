@@ -387,3 +387,59 @@ it("opens the next provider's tooltip at once while moving down the picker sideb
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
 });
+
+it("hides leading bracketed plan prefixes in the model list while keeping them searchable", async () => {
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: ProviderInstanceId.make("qwen"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "QwenCloud",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        {
+          slug: "qwen3-coder-plus",
+          name: "[QwenCloud Token Plan] qwen3-coder-plus",
+          isCustom: false,
+          capabilities: {},
+        },
+        {
+          slug: "glm-5.4",
+          name: "GLM-5.4",
+          isCustom: false,
+          capabilities: {},
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const [qwen] = entries;
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={qwen!.instanceId}
+      model="qwen3-coder-plus"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
+      onInstanceModelChange={() => {}}
+    />,
+  );
+
+  const trigger = screen.getByRole("button", { name: "qwen3-coder-plus", exact: true });
+  await expect.element(trigger).toBeVisible();
+  await trigger.click();
+
+  const option = page.getByRole("option", { name: /^qwen3-coder-plus/ });
+  await expect.element(option).toBeVisible();
+  expect(option.element().textContent).not.toContain("[QwenCloud Token Plan]");
+
+  const search = page.getByPlaceholder("Search models...");
+  await userEvent.fill(search, "QwenCloud");
+  await expect.element(page.getByRole("option", { name: /^qwen3-coder-plus/ })).toBeVisible();
+});

@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -26,6 +27,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       Layer.provide(
         Layer.mergeAll(
           Scheduler.layer,
+          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getLimitRecoveryCandidates: () =>
               Clock.currentTimeMillis.pipe(

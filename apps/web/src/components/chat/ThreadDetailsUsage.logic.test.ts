@@ -12,6 +12,8 @@ import {
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
+  threadLimitLabel,
+  threadPoolLimitLabel,
 } from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
@@ -107,7 +109,7 @@ function shown(
   return {
     kind: resolved.kind,
     rows: resolved.windows.map((window) => ({
-      label: window.label,
+      label: threadPoolLimitLabel(window),
       left: window.remainingPercent,
       accounts: window.members.length,
       from: poolSources(window),
@@ -145,9 +147,25 @@ describe("resolveThreadDetailsLimits", () => {
     ];
     expect(shown(unsupported, sources, "gpt-5.6-sol[1m]")).toEqual({
       kind: "pool",
-      rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
+      rows: [{ label: "5 hour", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
   });
+});
+
+describe("threadLimitLabel", () => {
+  it.each([
+    ["primary", "Session", 300, "5 hour"],
+    ["primary", "Session", 240, "Session"],
+    ["gemini-5h", "5-hour · Gemini", 300, "5 hour"],
+    ["gemini-weekly", "Weekly · Gemini", 10_080, "Weekly"],
+    ["gemini-carbon-5h", "5-hour · Gemini Carbon", 300, "5 hour · Gemini Carbon"],
+    ["seven_day_fable", "Weekly · Fable", 10_080, "Weekly · Fable"],
+  ])(
+    "formats %s labeled %s with a %s minute duration",
+    (id, label, windowDurationMins, expected) => {
+      expect(threadLimitLabel({ id, label, windowDurationMins })).toBe(expected);
+    },
+  );
 });
 
 describe("resolveThreadHttpQuotas", () => {

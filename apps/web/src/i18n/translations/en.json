@@ -21957,5 +21957,17 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "1a5e52cf3c395915": ["Auto (", ["count"], " accounts)"],
+  "85076e953e670648": "Account route",
+  "a3e7c1d2a4c57613": "Pinned",
+  "1cb1c9b16ef3a7fe": "Active",
+  "c4a7c3cf07f3bda6": "Account pool & auto-failover",
+  "76bdbcb416cbd115": "Account pool strategy",
+  "bab3779880ae23cd": "Choose among accounts from the same provider for new threads and switch accounts automatically when a thread hits a usage limit.",
+  "e54d5dc98500d80c": "Quota-aware chooses the account with the most remaining quota; Priority keeps your selected account until it hits a limit.",
+  "a4627c1533e29c7d": "Priority",
+  "2b8b8dbf9c038fd4": "Quota-aware",
+  "329bfa1fd4cc72cf": "multi account pool quota aware auto switch failover rate limit",
+  "e08ae9f9f728fc6b": "quota aware priority account pool routing strategy"
 }

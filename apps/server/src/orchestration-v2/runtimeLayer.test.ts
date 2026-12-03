@@ -14891,8 +14891,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["interrupted", "usage_limit"] as const)(
-    "manually resumes an %s run ahead of its queued message only once",
+  it.effect.each(["interrupted", "usage_limit", "failover", "failover without reset"] as const)(
+    "continues a %s run ahead of its queued message only once",
     (reason) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -14972,8 +14972,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           ],
         });
         let scheduledResume: ReturnType<typeof limitRecoveryCommand> = null;
-        if (reason === "usage_limit") {
-          const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+        if (reason !== "interrupted") {
+          const resetAt =
+            reason === "failover without reset"
+              ? null
+              : DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
           yield* events.write({
             events: [
               {
@@ -15011,13 +15014,44 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
             (thread) => thread.id === threadId,
           )!;
+          if (reason !== "usage_limit") {
+            const projections = yield* ProjectionStore.ProjectionStoreV2;
+            const options = { now, autoResume: false, snooze: false };
+            const eligible = yield* projections.getLimitRecoveryCandidates({
+              ...options,
+              failover: true,
+            });
+            assert.isTrue(eligible.some((candidate) => candidate.id === threadId));
+            const failover = (suffix: string) => ({
+              type: "message.dispatch" as const,
+              commandId: CommandId.make(`failover:${reason}:${suffix}`),
+              threadId,
+              messageId: MessageId.make(`failover:${reason}:${suffix}`),
+              usageLimitContinuationOfRunId: source.id,
+              modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+              text: "Continue where you left off.",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" as const },
+              createdBy: "agent" as const,
+              creationSource: "server" as const,
+            });
+            yield* orchestrator.dispatch(failover("first"));
+            yield* orchestrator.dispatch(failover("stale"));
+            const after = yield* orchestrator.getThreadProjection(threadId);
+            assert.lengthOf(after.runs, 3);
+            assert.equal(after.runs[1]?.status, "queued");
+            assert.equal(after.runs[2]?.status, "starting");
+            assert.equal(after.runs[2]?.providerInstanceId, alternateInstanceId);
+            assert.equal(after.thread.providerInstanceId, alternateInstanceId);
+            return;
+          }
           yield* orchestrator.dispatch(
             limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
           );
           const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
             (thread) => thread.id === threadId,
           )!;
-          scheduledResume = limitRecoveryCommand(armed, true, Date.parse(resetAt));
+          scheduledResume = limitRecoveryCommand(armed, true, Date.parse(resetAt!));
           assert.isNotNull(scheduledResume);
         }
         const resume = (suffix: string) => ({

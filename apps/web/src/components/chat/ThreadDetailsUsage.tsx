@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
@@ -36,6 +37,8 @@ import {
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
+  threadLimitLabel,
+  threadPoolLimitLabel,
 } from "./ThreadDetailsUsage.logic";
 
 const PACE_LABEL: Record<LimitPace, string> = {
@@ -73,42 +76,49 @@ export function ThreadDetailsUsage({
   const now = Date.parse(`${nowMinute}:00Z`);
   const { accountPoolEnabled, accountPoolPinnedInstances } =
     useEnvironmentAccountPoolSettings(environmentId);
-  const activeProvider =
-    providerInstanceId === null
-      ? undefined
-      : providers.find((provider) => provider.instanceId === providerInstanceId);
+  if (providerInstanceId === null) return null;
+  const activeProvider = providers.find((provider) => provider.instanceId === providerInstanceId);
   const sameDriverProviders =
-    accountPoolEnabled && activeProvider !== undefined
+    accountPoolEnabled && activeProvider
       ? providers.filter(
           (provider) => provider.driver === activeProvider.driver && provider.enabled,
         )
       : [];
+  const pooled = sameDriverProviders.length >= 2;
+  const pinnedId =
+    accountPoolEnabled && activeProvider ? accountPoolPinnedInstances[activeProvider.driver] : null;
+  const accounts = pooled
+    ? sameDriverProviders.map((provider) => ({ instanceId: provider.instanceId, provider }))
+    : [{ instanceId: providerInstanceId, provider: activeProvider }];
+  const entries = accounts
+    .map(({ instanceId, provider }) => ({
+      instanceId,
+      provider,
+      resolved: resolveThreadDetailsLimits(instanceId, model, providers, sources, now),
+      quotas: resolveThreadHttpQuotas(instanceId, sources),
+    }))
+    .filter(
+      ({ instanceId, resolved, quotas }) =>
+        resolved !== null || quotas.length > 0 || (pooled && instanceId === providerInstanceId),
+    );
+  if (entries.length === 0) return null;
 
-  if (sameDriverProviders.length >= 2 && activeProvider !== undefined) {
-    const pinnedId = accountPoolPinnedInstances[activeProvider.driver];
-    const accountEntries = sameDriverProviders
-      .map((peer) => ({
-        peer,
-        resolved: resolveThreadDetailsLimits(peer.instanceId, model, providers, sources, now),
-        quotas: resolveThreadHttpQuotas(peer.instanceId, sources),
-      }))
-      .filter((entry) => entry.resolved !== null || entry.quotas.length > 0);
-
-    if (accountEntries.length === 0) return null;
-
-    return (
-      <ThreadDetailsSection
-        headingId="thread-details-usage-heading"
-        title={gt("Usage limits")}
-        showHeading={false}
-      >
-        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-          {accountEntries.map(({ peer, resolved: peerResolved, quotas: peerQuotas }, index) => {
-            const isActive = peer.instanceId === providerInstanceId;
-            const isPinned = pinnedId === peer.instanceId;
-            const label = peer.displayName ?? peer.instanceId;
-            return (
-              <div key={peer.instanceId} className="col-span-3 grid grid-cols-subgrid">
+  return (
+    <ThreadDetailsSection
+      headingId="thread-details-usage-heading"
+      title={gt`Usage limits`}
+      showHeading={false}
+    >
+      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+        {entries.map(({ instanceId, provider, resolved, quotas }, index) => {
+          const isActive = instanceId === providerInstanceId;
+          const isPinned = pinnedId === instanceId;
+          const label = provider
+            ? (provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? instanceId)
+            : null;
+          return (
+            <div key={instanceId} className="col-span-3 grid grid-cols-subgrid">
+              {label !== null ? (
                 <div
                   className={cn(
                     "col-span-3 flex items-center justify-between gap-2 px-2.5 pb-0.5 text-2xs",
@@ -130,67 +140,42 @@ export function ThreadDetailsUsage({
                     />
                     <span className="truncate">{label}</span>
                   </span>
-                  {isPinned ? (
-                    <span className="shrink-0 text-3xs text-primary">{gt("Pinned")}</span>
-                  ) : isActive ? (
-                    <span className="shrink-0 text-3xs text-muted-foreground">{gt("Active")}</span>
-                  ) : null}
+                  <span className="flex shrink-0 items-center gap-1.5 text-3xs">
+                    {isPinned ? (
+                      <span className="text-primary">
+                        {gt({ context: "account routing" })`Pinned`}
+                      </span>
+                    ) : null}
+                    {isActive ? (
+                      <span className="text-muted-foreground">
+                        {gt({ context: "account used by this thread" })`Active`}
+                      </span>
+                    ) : null}
+                  </span>
                 </div>
-                {peerResolved?.kind === "pool" ? (
-                  peerResolved.windows.map((window) => (
-                    <PoolRow key={`${peer.instanceId}:${window.id}`} window={window} now={now} />
-                  ))
-                ) : peerResolved?.limits.needsUsageAccess ? (
-                  <UsageAccessRow
-                    environmentId={environmentId}
-                    instanceId={peer.instanceId}
-                    providers={providers}
-                  />
-                ) : (
-                  peerResolved &&
-                  (peerQuotas.length === 0 || limitsNotice(peerResolved.limits) === null) && (
-                    <InstanceRows limits={peerResolved.limits} now={now} />
-                  )
-                )}
-                {peerQuotas.map(({ key, accountLabel, window }) => (
-                  <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
-                ))}
-              </div>
-            );
-          })}
-        </div>
-      </ThreadDetailsSection>
-    );
-  }
-
-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
-  const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
-  if (!resolved && quotas.length === 0) return null;
-
-  return (
-    <ThreadDetailsSection
-      headingId="thread-details-usage-heading"
-      title={gt`Usage limits`}
-      showHeading={false}
-    >
-      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        {resolved?.kind === "pool" ? (
-          resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
-        ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
-          <UsageAccessRow
-            environmentId={environmentId}
-            instanceId={providerInstanceId}
-            providers={providers}
-          />
-        ) : (
-          resolved &&
-          (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-            <InstanceRows limits={resolved.limits} now={now} />
-          )
-        )}
-        {quotas.map(({ key, accountLabel, window }) => (
-          <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
-        ))}
+              ) : null}
+              {resolved?.kind === "pool" ? (
+                resolved.windows.map((window) => (
+                  <PoolRow key={window.id} window={window} now={now} />
+                ))
+              ) : resolved?.limits.needsUsageAccess ? (
+                <UsageAccessRow
+                  environmentId={environmentId}
+                  instanceId={instanceId}
+                  providers={providers}
+                />
+              ) : (
+                resolved &&
+                (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
+                  <InstanceRows limits={resolved.limits} now={now} />
+                )
+              )}
+              {quotas.map(({ key, accountLabel, window }) => (
+                <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
+              ))}
+            </div>
+          );
+        })}
       </div>
     </ThreadDetailsSection>
   );
@@ -342,6 +327,7 @@ function LimitRow({
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const label = threadLimitLabel(window);
   const left = remainingPercent(window);
   const pace = paceOf(window, now);
   const timeLeft = paceRemainingPercent(window, now);
@@ -357,7 +343,7 @@ function LimitRow({
   ].filter((detail) => detail !== null);
   return (
     <UsageRow
-      label={window.label}
+      label={label}
       fill={left}
       tone={limitTone(left)}
       tick={timeLeft}
@@ -367,9 +353,7 @@ function LimitRow({
       opensUsage
       tooltip={
         <>
-          <span className="text-foreground">
-            {gt`${{ label: window.label }}: ${{ left }}% left`}
-          </span>
+          <span className="text-foreground">{gt`${{ label }}: ${{ left }}% left`}</span>
           {details.map((detail) => (
             <span key={detail} className="text-muted-foreground">
               {detail}
@@ -385,6 +369,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const label = threadPoolLimitLabel(window);
   const left = window.remainingPercent;
   const accounts = window.members.length;
   const from = poolSources(window);
@@ -409,7 +394,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   ].filter((detail) => detail !== null);
   return (
     <UsageRow
-      label={window.label}
+      label={label}
       fill={left}
       tone={limitTone(left)}
       tick={window.paceRemainingPercent}
@@ -421,8 +406,8 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
         <>
           <span className="text-foreground">
             {accounts > 1
-              ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`
-              : gt`${{ label: window.label }}: ${{ left }}% left`}
+              ? gt`${{ label }}: ${{ left }}% left across ${{ accounts }} accounts`
+              : gt`${{ label }}: ${{ left }}% left`}
           </span>
           {details.map((detail) => (
             <span key={detail} className="text-muted-foreground">
