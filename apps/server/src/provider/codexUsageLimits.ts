@@ -46,14 +46,10 @@ function isoFromEpochSeconds(value: number | null | undefined): string | undefin
   return Option.isSome(dt) ? DateTime.formatIso(dt.value) : undefined;
 }
 
-function kindForDuration(mins: number): ServerProviderUsageWindow["kind"] {
-  if (mins >= MONTH_MINS) return "monthly";
-  if (mins >= WEEK_MINS) return "weekly";
-  return "session";
-}
-
-function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
-  return kind === "session" ? "Session" : kind === "weekly" ? "Weekly" : "Monthly";
+function windowForDuration(mins: number): Pick<ServerProviderUsageWindow, "kind" | "label"> {
+  if (mins >= MONTH_MINS) return { kind: "monthly", label: "Monthly" };
+  if (mins >= WEEK_MINS) return { kind: "weekly", label: "Weekly" };
+  return { kind: "session", label: mins === SESSION_MINS ? "5-hour" : "Session" };
 }
 
 /** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
@@ -72,12 +68,10 @@ function codexRateLimitsToWindows(
     if (!window || !Number.isFinite(window.usedPercent)) continue;
     const windowDurationMins =
       typeof window.windowDurationMins === "number" ? window.windowDurationMins : fallbackMins;
-    const kind = kindForDuration(windowDurationMins);
     const resetsAt = isoFromEpochSeconds(window.resetsAt);
     windows.push({
       id,
-      kind,
-      label: labelForKind(kind),
+      ...windowForDuration(windowDurationMins),
       usedPercent: clampPercent(window.usedPercent),
       windowDurationMins,
       ...(resetsAt ? { resetsAt } : {}),
