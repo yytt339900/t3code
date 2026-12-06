@@ -55,7 +55,6 @@ import {
 } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
   Menu,
   MenuCheckboxItem,
@@ -81,6 +80,7 @@ import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
+import { UsageProviderIcon } from "./UsageProviderIcon";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -764,7 +764,7 @@ function UsageOverview({
                         backgroundColor: PROVIDER_PRESENTATION[provider].color,
                       }}
                     />
-                    <ProviderMark provider={provider} className="size-4" />
+                    <UsageProviderIcon provider={provider} className="size-4" />
                     <span className="flex min-w-0 items-baseline gap-1.5">
                       <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
                       <span
@@ -977,7 +977,7 @@ function UsageOverview({
                             !hasBar && "py-1",
                           )}
                         >
-                          <ProviderMark provider={model.provider} className="size-3.5" />
+                          <UsageProviderIcon provider={model.provider} className="size-3.5" />
                           {model.model}
                         </button>
                         {hasBar ? (
@@ -1103,23 +1103,6 @@ function UsageOverview({
         )}
       </section>
     </div>
-  );
-}
-
-function ProviderMark({
-  provider,
-  className,
-}: {
-  readonly provider: UsageProviderKind;
-  readonly className: string;
-}) {
-  const presentation = PROVIDER_PRESENTATION[provider];
-  return (
-    <ProviderInstanceIcon
-      driverKind={presentation.driverKind}
-      displayName={presentation.label}
-      iconClassName={className}
-    />
   );
 }
 
@@ -1394,7 +1377,7 @@ function UsageProviderFilter({
             }
           >
             <span className="flex min-w-0 items-center gap-2">
-              <ProviderMark provider={provider} className="size-3.5" />
+              <UsageProviderIcon provider={provider} className="size-3.5" />
               <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
             </span>
           </MenuCheckboxItem>

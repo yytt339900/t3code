@@ -51,6 +51,19 @@ export const PROVIDER_PRESENTATION = {
     color: "#0866ff",
     driverKind: ProviderDriverKind.make("muse"),
   },
+  // ZCode and Qwen Code run as ACP agents, so no driver kind of their own colors or hides them.
+  zcode: {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+    label: "ZCode",
+    color: "#c99a2e",
+    driverKind: ProviderDriverKind.make("zcode"),
+  },
+  qwen: {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+    label: "Qwen Code",
+    color: "#c2608f",
+    driverKind: ProviderDriverKind.make("qwen"),
+  },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];

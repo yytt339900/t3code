@@ -22,6 +22,10 @@ export interface CodexRateLimitSnapshot {
   readonly rateLimitReachedType?: string | null;
   readonly primary?: CodexRateLimitWindow | null;
   readonly secondary?: CodexRateLimitWindow | null;
+  readonly credits?: {
+    readonly hasCredits: boolean;
+    readonly unlimited: boolean;
+  } | null;
   readonly individualLimit?: {
     readonly remainingPercent: number;
     readonly resetsAt: number;
@@ -117,13 +121,16 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const snapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
+  const windows = codexRateLimitsToWindows(snapshot);
+  const hasUsageCredits = codexUsageCredits(snapshot);
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
       windows,
     }),
     ...(resetCredits ? { resetCredits } : {}),
+    ...(hasUsageCredits === undefined ? {} : { hasUsageCredits }),
   };
 }
 
@@ -143,7 +150,20 @@ export function codexRateLimitsToUpdate(
       existing.windowDurationMins !== window.windowDurationMins
     );
   });
-  return windows.length > 0 ? { windows } : undefined;
+  const hasUsageCredits = codexUsageCredits(snapshot);
+  const creditsChanged =
+    hasUsageCredits !== undefined &&
+    hasUsageCredits !== (previous === undefined ? undefined : codexUsageCredits(previous));
+  return windows.length > 0 || creditsChanged
+    ? { windows, ...(creditsChanged ? { hasUsageCredits } : {}) }
+    : undefined;
+}
+
+function codexUsageCredits(snapshot: CodexRateLimitSnapshot): boolean | undefined {
+  if (snapshot.credits === undefined || (snapshot.limitId && snapshot.limitId !== "codex")) {
+    return undefined;
+  }
+  return snapshot.credits?.hasCredits === true || snapshot.credits?.unlimited === true;
 }
 
 export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerError): string {
@@ -177,6 +197,7 @@ export function mergeCodexRateLimits(
     ...(update.primary !== undefined ? { primary: update.primary } : {}),
     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
+    ...(update.credits !== undefined ? { credits: update.credits } : {}),
   };
 }
 

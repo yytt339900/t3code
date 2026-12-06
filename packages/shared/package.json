@@ -443,6 +443,10 @@
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
     },
+    "./acpAgentUsage": {
+      "types": "./src/acpAgentUsage.ts",
+      "import": "./src/acpAgentUsage.ts"
+    },
     "./usageMerge": {
       "types": "./src/usageMerge.ts",
       "import": "./src/usageMerge.ts"

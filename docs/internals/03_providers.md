@@ -31,6 +31,10 @@ The generic ACP integration excludes per-agent branches, private vendor RPC or H
 readers for a vendor CLI's credentials or history. A dedicated driver requires a maintainer's
 explicit decision to own that integration. Existing exceptions establish no precedent.
 
+This fork's owner made one exception: usage history reads ZCode's and Qwen Code's local records,
+for the ACP instances [`acpAgentUsage`](../../packages/shared/src/acpAgentUsage.ts) recognizes.
+It covers those two readers only; the shared ACP adapter stays free of per-agent behavior.
+
 Decline workarounds for agents that violate the ACP spec and ask the author to file an issue with
 the agent's maintainer, including a minimal protocol transcript and the relevant spec section.
 Missing portable capabilities belong upstream in ACP. Vendor-neutral primitives, including shared

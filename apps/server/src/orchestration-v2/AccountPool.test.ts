@@ -14,6 +14,7 @@ import {
   isAccountInCooldown,
   recordAccountCooldown,
   selectBestPooledInstance,
+  selectPooledCodexTurnInstance,
 } from "./AccountPool.ts";
 import { limitFailoverCommand } from "./UsageLimitRecoveryWorker.ts";
 
@@ -27,6 +28,7 @@ function makeProvider(input: {
   models?: ReadonlyArray<string>;
   windows?: ReadonlyArray<ServerProviderUsageWindow>;
   unavailable?: boolean;
+  hasUsageCredits?: boolean;
 }): ServerProvider {
   return {
     instanceId: ProviderInstanceId.make(input.instanceId),
@@ -45,11 +47,14 @@ function makeProvider(input: {
     })),
     slashCommands: [],
     skills: [],
-    ...(input.windows !== undefined || input.unavailable
+    ...(input.windows !== undefined || input.unavailable || input.hasUsageCredits !== undefined
       ? {
           usageLimits: {
             checkedAt: IsoDateTime.make("2026-12-01T11:59:00.000Z"),
             windows: input.windows ?? [],
+            ...(input.hasUsageCredits === undefined
+              ? {}
+              : { hasUsageCredits: input.hasUsageCredits }),
             ...(input.unavailable ? { unavailable: { reason: "probeFailed" as const } } : {}),
           },
         }
@@ -75,6 +80,58 @@ function makeWindow(input: {
 }
 
 describe("AccountPool", () => {
+  it.each(["quota_aware", "priority"] as const)(
+    "uses Codex credits only after the pool's subscription quota (%s)",
+    (strategy) => {
+      const model = "gpt-6.2-sol";
+      const codex = (instanceId: string, usedPercent: number, hasUsageCredits: boolean) =>
+        makeProvider({
+          instanceId,
+          driver: "codex",
+          models: [model],
+          hasUsageCredits,
+          windows: [makeWindow({ id: "primary", kind: "session", usedPercent })],
+        });
+      const main = codex("codex", 100, true);
+      const backup = codex("codex-backup", 99, false);
+      const exhausted = codex("codex-backup", 100, false);
+      const creditOnly = {
+        ...codex("codex-credit-only", 0, true),
+        usageLimits: main.usageLimits && { ...main.usageLimits, windows: [] },
+      };
+      const input = {
+        providers: [main, backup, creditOnly],
+        requestedInstanceId: main.instanceId,
+        model,
+        strategy,
+        nowMs: NOW_MS,
+      };
+      expect(selectBestPooledInstance(input)).toBe(backup.instanceId);
+      expect(selectPooledCodexTurnInstance(input)).toBe(backup.instanceId);
+      expect(
+        selectPooledCodexTurnInstance({ ...input, providers: [codex("codex", 40, true), backup] }),
+      ).toBe(main.instanceId);
+      expect(selectPooledCodexTurnInstance({ ...input, providers: [main, exhausted] })).toBe(
+        main.instanceId,
+      );
+      expect(
+        selectPooledCodexTurnInstance({
+          ...input,
+          providers: [main, exhausted],
+          requestedInstanceId: exhausted.instanceId,
+        }),
+      ).toBe(main.instanceId);
+      expect(
+        selectPooledCodexTurnInstance({
+          ...input,
+          providers: [main, exhausted],
+          requestedInstanceId: exhausted.instanceId,
+          cooldowns: new Map([[main.instanceId, NOW_MS + 1000]]),
+        }),
+      ).toBe(exhausted.instanceId);
+    },
+  );
+
   it("picks the same-driver instance with the lowest bottleneck utilization in quota_aware mode", () => {
     const providers = [
       makeProvider({

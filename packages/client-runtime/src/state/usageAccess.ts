@@ -84,6 +84,8 @@ export function usageAccessReadsLabel(driver: string, resolve: M = mFallback): s
       return resolve(msg("Conversation history"));
     case "cursor":
       return resolve(msg("Account usage from Cursor"));
+    case "acpRegistry":
+      return resolve(msg("Local usage records"));
     default:
       return resolve(msg("Session history"));
   }

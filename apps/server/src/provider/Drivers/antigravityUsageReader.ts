@@ -202,6 +202,7 @@ function rememberModel(models: Map<number, string | null>, id: number, model: st
 
 interface Metadata {
   model: string;
+  fromLabel: boolean;
   modelId: number;
   timestampMs: number | null;
   usages: Fields[];
@@ -224,9 +225,11 @@ function metadata(bytes: Uint8Array, step: boolean): Metadata {
     if (retryUsage !== undefined) usages.push(fields(retryUsage.slice()));
   }
   const names = [textAt(model, step ? 12 : 19), textAt(model, step ? 8 : 21)].map(modelName);
+  const concrete = names.findIndex(isConcreteModel);
   return {
-    model:
-      names.find(isConcreteModel) ?? names.find((name) => name && !/^model[_-]/.test(name)) ?? "",
+    model: names[concrete] ?? names.find((name) => name && !/^model[_-]/.test(name)) ?? "",
+    // A display label appends the effort, as in "(Medium)", so a recorded model ID outranks it.
+    fromLabel: concrete === 1,
     modelId:
       numberAt(model, step ? 1 : 3) || (primaryUsage === undefined ? 0 : numberAt(primaryUsage, 1)),
     timestampMs: step
@@ -339,9 +342,10 @@ const readDatabase = Effect.fn("readDatabase")(function* (
       : [];
     return yield* decode(() => {
       const models = new Map<number, string | null>();
+      const labels = new Map<number, string | null>();
       for (const { entry } of [...generations, ...steps]) {
         if (entry.modelId > 0 && isConcreteModel(entry.model))
-          rememberModel(models, entry.modelId, entry.model);
+          rememberModel(entry.fromLabel ? labels : models, entry.modelId, entry.model);
       }
       return {
         candidates: usageCandidates(
@@ -352,6 +356,7 @@ const readDatabase = Effect.fn("readDatabase")(function* (
           fallbackTimestamp,
         ),
         models,
+        labels,
       };
     });
   }).pipe(sql.withTransaction);
@@ -376,12 +381,13 @@ function usageCandidates(
         const generation = source === "step" ? generationModels.get(idx) : undefined;
         // A retry can use a different model than its enclosing generation or step.
         const matches = (metadata: Metadata) => modelId === 0 || metadata.modelId === modelId;
-        const model =
+        const named =
           matches(entry) && entry.model
-            ? entry.model
+            ? entry
             : generation && matches(generation)
-              ? generation.model
-              : "";
+              ? generation
+              : undefined;
+        const model = named?.model ?? "";
         const outputTokens = Math.max(numberAt(usage, 3), numberAt(usage, 9) + numberAt(usage, 10));
         const totals = {
           uncachedInputTokens: numberAt(usage, 2),
@@ -415,7 +421,7 @@ function usageCandidates(
         records.push({
           record,
           modelId,
-          modelQuality: isConcreteModel(model) ? 4 : model ? 1 : 0,
+          modelQuality: isConcreteModel(model) ? (named?.fromLabel ? 3 : 4) : model ? 1 : 0,
           keys,
           timestampQuality: entry.timestampMs !== null ? 2 : trajectoryTimestamp !== null ? 1 : 0,
         });
@@ -447,6 +453,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   const files: Array<{ root: string; path: string; records: UsageRecord[] }> = [];
   const errors: string[] = [];
   const models = new Map<number, string | null>();
+  const labels = new Map<number, string | null>();
   const pending: Array<{ data: NonNullable<CachedDatabase["data"]>; fileIndex: number }> = [];
   const identities = new Map<string, number>();
   const groups: Array<
@@ -573,6 +580,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         for (const [id, model] of data.models) {
           rememberModel(models, id, model);
         }
+        for (const [id, label] of data.labels) {
+          rememberModel(labels, id, label);
+        }
         const fileIndex = files.length;
         files.push({ root, path, records: [] });
         pending.push({ data, fileIndex });
@@ -585,7 +595,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   }
   for (const { data, fileIndex } of pending) {
     for (const [index, candidate] of data.candidates.entries()) {
-      const learned = models.get(candidate.modelId);
+      const learned = (models.has(candidate.modelId) ? models : labels).get(candidate.modelId);
       const fallback = learned === null ? undefined : MODEL_IDS[candidate.modelId];
       const model =
         (candidate.modelQuality === 4 ? candidate.record.model : "") ||

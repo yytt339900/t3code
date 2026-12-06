@@ -235,7 +235,9 @@ import {
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { selectPooledCodexTurnInstance } from "./AccountPool.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1777,11 +1779,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
+  const routePooledCodexTurn = Effect.fn("Orchestrator.routePooledCodexTurn")(function* (
+    projectId: ProjectId,
+    selection: ModelSelection,
+  ) {
+    if (Option.isNone(providerRegistry)) return selection;
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    if (
+      !settings.accountPoolEnabled ||
+      settings.accountPoolPinnedInstances["codex"] !== undefined
+    ) {
+      return selection;
+    }
+    const providers = yield* providerRegistry.value.getProviders;
+    if (
+      providers.find((provider) => provider.instanceId === selection.instanceId)?.driver !== "codex"
+    ) {
+      return selection;
+    }
+    const instanceId = selectPooledCodexTurnInstance({
+      providers: providers.filter(
+        (provider) => !instanceDisabledForProject(settings, projectId, provider.instanceId),
+      ),
+      requestedInstanceId: selection.instanceId,
+      model: selection.model,
+      strategy: settings.accountPoolStrategy,
+      nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+    });
+    return instanceId === selection.instanceId ? selection : { ...selection, instanceId };
+  });
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
   const runtimeModeCeiling: RuntimeModeCeiling | undefined =
@@ -2723,22 +2755,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
-      const queuedRun = {
-        ...storedQueuedRun,
-        modelSelection,
-        providerInstanceId: modelSelection.instanceId,
-      };
-      // A limited provider would fail and consume every waiting message.
+      const queuedSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      // A failed turn gets its own recovery before the next queued message is delivered.
       if (
         usageLimitHoldsQueue(
           projection,
-          queuedRun.providerInstanceId,
+          queuedSelection.instanceId,
           options?.userStarted === true ? undefined : yield* DateTime.now,
         )
       ) {
         return;
       }
+      const modelSelection =
+        queuedMessage === undefined ||
+        isNativeMaintenanceCommand(queuedMessage) ||
+        isBufferedProviderNotification(queuedMessage)
+          ? queuedSelection
+          : yield* routePooledCodexTurn(projection.thread.projectId, queuedSelection);
+      const queuedRun = {
+        ...storedQueuedRun,
+        modelSelection,
+        providerInstanceId: modelSelection.instanceId,
+      };
       // Waits without a hold: lowering the thread's mode starts the queue again.
       if (isRuntimeModeAbove(projection.thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
         return;
@@ -2769,7 +2807,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const providerFailed =
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
-        failedRun?.providerInstanceId === queuedRun.providerInstanceId;
+        failedRun?.providerInstanceId === queuedSelection.instanceId;
       if (worktreeMissing || instanceDisabled || providerFailed) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
         const wakes =
@@ -8516,6 +8554,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !isBufferedProviderNotification(incomingMessage)
     ) {
       modelSelection = queueTailModelSelection(projection);
+    }
+    if (
+      startsOrQueuesRun &&
+      !shouldQueue &&
+      !isNativeMaintenanceCommand(command) &&
+      !isBufferedProviderNotification(incomingMessage)
+    ) {
+      modelSelection = yield* routePooledCodexTurn(projection.thread.projectId, modelSelection);
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.

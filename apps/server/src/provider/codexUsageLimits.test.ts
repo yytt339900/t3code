@@ -16,6 +16,21 @@ import {
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it("reports spendable credits independently of subscription usage and reset credits", () => {
+    const snapshot = {
+      limitId: "codex",
+      primary: { usedPercent: 100 },
+      credits: { hasCredits: true, unlimited: false },
+    };
+    expect(codexRateLimitsToLimits({ checkedAt, snapshot }).hasUsageCredits).toBe(true);
+    expect(codexRateLimitsToUpdate({ limitId: "codex" }, snapshot)).toBeUndefined();
+    expect(codexRateLimitsToUpdate({ limitId: "codex", credits: null }, snapshot)).toEqual({
+      windows: [],
+      hasUsageCredits: false,
+    });
+    expect(codexRateLimitsToUpdate({ ...snapshot, limitId: "spark" })).toBeUndefined();
+  });
+
   it("shows an Enterprise monthly credit allowance in reads and notifications without a duration", () => {
     const snapshot = {
       limitId: "codex",

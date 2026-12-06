@@ -44,6 +44,24 @@ function providerSupportsModel(provider: ServerProvider, model: string): boolean
   );
 }
 
+function codexCreditStatus(provider: ServerProvider, nowMs: number, model: string) {
+  const limits = provider.usageLimits;
+  const windows = limits?.windows ?? [];
+  const creditWindow = windows.find((window) => window.id === "individual");
+  const hasPlan = windows.some((window) => window.id === "primary" || window.id === "secondary");
+  const canUseCredits =
+    (creditWindow !== undefined
+      ? creditWindow.usedPercent < 100
+      : limits?.hasUsageCredits === true) && !limits?.zeroSpendCap;
+  if (
+    exhaustedUsageWindow(provider, nowMs, model) ||
+    (!hasPlan && (creditWindow !== undefined || limits?.hasUsageCredits === true))
+  ) {
+    return canUseCredits ? "credits" : "exhausted";
+  }
+  return "subscription";
+}
+
 interface ProviderQuotaScore {
   readonly bottleneckUsedPercent: number;
   readonly averageUsedPercent: number;
@@ -86,11 +104,12 @@ export interface SelectBestPooledInstanceInput {
   readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId>;
   readonly cooldowns?: ReadonlyMap<string, number>;
   readonly switchMargin?: number;
+  readonly keepRequested?: boolean;
 }
 
 /**
  * Selects the optimal same-driver provider instance for a model from the account pool.
- * Returns `null` if no healthy, non-exhausted candidate is available.
+ * Codex candidates with usable credit are considered after subscription quota.
  */
 export function selectBestPooledInstance(
   input: SelectBestPooledInstanceInput,
@@ -106,27 +125,38 @@ export function selectBestPooledInstance(
   const cooldowns = input.cooldowns ?? sharedAccountCooldowns;
   const switchMargin = input.switchMargin ?? DEFAULT_ACCOUNT_POOL_SWITCH_MARGIN;
 
-  const candidates = input.providers.filter(
-    (provider) =>
-      provider.driver === requested.driver &&
-      provider.enabled &&
-      provider.status === "ready" &&
-      !excluded.has(provider.instanceId) &&
-      providerSupportsModel(provider, input.model) &&
-      !isAccountInCooldown(provider.instanceId, input.nowMs, cooldowns) &&
-      !exhaustedUsageWindow(provider, input.nowMs, input.model),
-  );
+  const subscriptions: ServerProvider[] = [];
+  const credits: ServerProvider[] = [];
+  for (const provider of input.providers) {
+    if (
+      provider.driver !== requested.driver ||
+      !provider.enabled ||
+      provider.status !== "ready" ||
+      excluded.has(provider.instanceId) ||
+      !providerSupportsModel(provider, input.model) ||
+      isAccountInCooldown(provider.instanceId, input.nowMs, cooldowns)
+    ) {
+      continue;
+    }
+    if (provider.driver === "codex") {
+      const status = codexCreditStatus(provider, input.nowMs, input.model);
+      if (status === "credits") credits.push(provider);
+      if (status === "subscription") subscriptions.push(provider);
+    } else if (!exhaustedUsageWindow(provider, input.nowMs, input.model)) {
+      subscriptions.push(provider);
+    }
+  }
+  const candidates = subscriptions.length > 0 ? subscriptions : credits;
 
   if (candidates.length === 0) {
     return null;
   }
 
-  if (input.strategy === "priority") {
-    const requestedHealthy = candidates.find(
-      (provider) => provider.instanceId === input.requestedInstanceId,
-    );
-    return requestedHealthy ? requestedHealthy.instanceId : candidates[0]!.instanceId;
-  }
+  const requestedCandidate = candidates.find(
+    (provider) => provider.instanceId === input.requestedInstanceId,
+  );
+  if (input.strategy === "priority") return (requestedCandidate ?? candidates[0]!).instanceId;
+  if (input.keepRequested && requestedCandidate) return requestedCandidate.instanceId;
 
   const scored = candidates.map((provider) => ({
     provider,
@@ -145,16 +175,23 @@ export function selectBestPooledInstance(
     }
   }
 
-  const requestedCandidate = scored.find(
-    (entry) => entry.provider.instanceId === input.requestedInstanceId,
-  );
+  const requestedScore = scored.find((entry) => entry.provider === requestedCandidate)?.score;
   if (
-    requestedCandidate !== undefined &&
-    requestedCandidate.score.bottleneckUsedPercent - best.score.bottleneckUsedPercent <=
-      switchMargin
+    requestedScore !== undefined &&
+    requestedScore.bottleneckUsedPercent - best.score.bottleneckUsedPercent <= switchMargin
   ) {
-    return requestedCandidate.provider.instanceId;
+    return input.requestedInstanceId;
   }
 
   return best.provider.instanceId;
+}
+
+export function selectPooledCodexTurnInstance(
+  input: SelectBestPooledInstanceInput,
+): ProviderInstanceId {
+  const requested = input.providers.find(
+    (provider) => provider.instanceId === input.requestedInstanceId,
+  );
+  if (requested?.driver !== "codex") return input.requestedInstanceId;
+  return selectBestPooledInstance({ ...input, keepRequested: true }) ?? input.requestedInstanceId;
 }

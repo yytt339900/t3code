@@ -20,6 +20,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   GitCommandError,
+  IsoDateTime,
   MessageId,
   RunId,
   ProjectId,
@@ -174,8 +175,12 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-launch" },
     layerRegistry,
-    { databaseLayer: layerDatabase, runEffectWorker: false },
-  );
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
+    },
+  ).pipe(Layer.provide(ProviderRegistryMock.layer(options.providers)));
   const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
   const layerThreadManagement = ThreadManagement.layer.pipe(
@@ -573,6 +578,77 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
       all.map((thread) => thread.id),
       [delegated.threadId, workflowStep.threadId],
     );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("moves a Codex follow-up to subscription quota before using credits", () => {
+  const backup = ProviderInstanceId.make("codex-backup");
+  const checkedAt = IsoDateTime.make("2026-06-20T00:00:00.000Z");
+  const providers = [modelSelection.instanceId, backup].map((instanceId): ServerProvider => ({
+    instanceId,
+    driver: adapter.driver,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt,
+    models: [
+      {
+        slug: modelSelection.model,
+        name: modelSelection.model,
+        capabilities: null,
+        isCustom: false,
+      },
+    ],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt,
+      hasUsageCredits: instanceId === modelSelection.instanceId,
+      windows: [
+        {
+          id: "primary",
+          kind: "session",
+          label: "5-hour",
+          usedPercent: instanceId === modelSelection.instanceId ? 100 : 90,
+        },
+      ],
+    },
+  }));
+  const harness = makeHarness({
+    adapters: [adapter, { ...adapter, instanceId: backup }],
+    providers,
+    serverSettings: { accountPoolEnabled: true },
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { threadId } = yield* launches.launch(
+      launchInput({ command: "command:codex-main", thread: "thread:codex-main" }),
+    );
+    assert.deepEqual(
+      (yield* threads.getThreadProjection(threadId)).thread.modelSelection,
+      modelSelection,
+    );
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:codex-follow-up"),
+      messageId: MessageId.make("message:codex-follow-up"),
+      threadId,
+      modelSelection,
+      createdBy: "user",
+      creationSource: "web",
+      text: "Continue on the account with quota.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    const projection = yield* threads.getThreadProjection(threadId);
+    assert.deepEqual(
+      projection.runs.map((run) => run.providerInstanceId),
+      [backup],
+    );
+    assert.equal(projection.thread.modelSelection.instanceId, backup);
   }).pipe(Effect.provide(harness.layer));
 });
 

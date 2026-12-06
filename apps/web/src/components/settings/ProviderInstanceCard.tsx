@@ -38,6 +38,7 @@ import {
   readCustomModelEntries,
   toCustomModelSetting,
 } from "@t3tools/shared/model";
+import { acpAgentUsageProvider } from "@t3tools/shared/acpAgentUsage";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -986,9 +987,12 @@ export function ProviderInstanceCard({
     onUpdate({ ...instance, enabled: value });
   };
 
-  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
-    (presentation) => presentation.driverKind === instance.driver,
-  );
+  const readsUsage =
+    instance.driver === "acpRegistry"
+      ? acpAgentUsageProvider(instance.config) !== null
+      : Object.values(PROVIDER_PRESENTATION).some(
+          (presentation) => presentation.driverKind === instance.driver,
+        );
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
 

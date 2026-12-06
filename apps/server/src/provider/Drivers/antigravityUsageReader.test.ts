@@ -475,13 +475,33 @@ describe("readAntigravityUsage", () => {
               new Uint8Array(protoBytes(9, [...protoNumber(1, id), ...protoNumber(2, 10)])),
             ]);
           }
+          // A step borrows the display-only name at its idx; its own request's row has field 19.
+          const usage = [
+            ...protoNumber(1, 1532),
+            ...protoNumber(2, 20),
+            ...protoText(11, "request"),
+          ];
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            1,
+            new Uint8Array(protoBytes(9, usage)),
+          ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            9,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoNumber(3, 1532),
+                ...protoText(19, "gemini-4-neon"),
+                ...protoBytes(4, usage),
+              ]),
+            ),
+          ]);
         }),
       );
       const result = yield* readAntigravityUsage(dir, 0);
       assert.deepStrictEqual(result.errors, []);
       assert.deepStrictEqual(
-        records(result).map(({ model, rateModel }) => rateModel ?? model),
-        ["gemini-4-neon", "gemini-3.8-flash"],
+        records(result).map(({ model }) => model),
+        ["gemini-4-neon", "gemini-3.8-flash", "gemini-4-neon"],
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

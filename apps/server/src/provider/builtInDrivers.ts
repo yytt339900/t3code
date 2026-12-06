@@ -15,6 +15,8 @@ import type {
   ProviderUsageReaderEnv,
 } from "@t3tools/provider-core/server/driver";
 import { KiroDriver, type KiroDriverEnv } from "@t3tools/provider-kiro/server";
+import { qwenUsageReader } from "./Drivers/qwenUsage.ts";
+import { zcodeUsageReader } from "./Drivers/zcodeUsage.ts";
 
 export type BuiltInDriversEnv =
   | AcpRegistryDriverEnv
@@ -41,6 +43,10 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   AcpRegistryDriver,
 ];
 
+// Fork exception to docs/internals/03_providers.md: usage history for two agents the ACP driver hosts.
+const ZcodeUsageDriver = { ...AcpRegistryDriver, usage: zcodeUsageReader };
+const QwenUsageDriver = { ...AcpRegistryDriver, usage: qwenUsageReader };
+
 export type BuiltInUsageReadersEnv =
   | ProviderUsageReaderEnv<typeof ClaudeDriver>
   | ProviderUsageReaderEnv<typeof CodexDriver>
@@ -48,7 +54,9 @@ export type BuiltInUsageReadersEnv =
   | ProviderUsageReaderEnv<typeof AntigravityDriver>
   | ProviderUsageReaderEnv<typeof CursorDriver>
   | ProviderUsageReaderEnv<typeof PiDriver>
-  | ProviderUsageReaderEnv<typeof MuseDriver>;
+  | ProviderUsageReaderEnv<typeof MuseDriver>
+  | ProviderUsageReaderEnv<typeof ZcodeUsageDriver>
+  | ProviderUsageReaderEnv<typeof QwenUsageDriver>;
 
 /** Order matters: aggregation keeps the first duplicate record. */
 export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
@@ -61,4 +69,6 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   MuseDriver,
   AntigravityDriver,
   CursorDriver,
+  ZcodeUsageDriver,
+  QwenUsageDriver,
 ];

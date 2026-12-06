@@ -21,6 +21,16 @@ const weekly = {
 const published = { checkedAt, windows: [session, weekly] };
 
 describe("applyUsageLimitsUpdate", () => {
+  it("publishes a spendable-credit balance change without replacing plan windows", () => {
+    expect(
+      applyUsageLimitsUpdate({
+        previous: { ...published, hasUsageCredits: true },
+        checkedAt,
+        update: { windows: [], hasUsageCredits: false },
+      }),
+    ).toEqual({ ...published, hasUsageCredits: false });
+  });
+
   it("returns the published object itself when no window moved", () => {
     const next = applyUsageLimitsUpdate({
       previous: published,

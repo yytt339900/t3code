@@ -21155,5 +21155,7 @@
   "a4627c1533e29c7d": "Priority",
   "2b8b8dbf9c038fd4": "Quota-aware",
   "329bfa1fd4cc72cf": "multi account pool quota aware auto switch failover rate limit",
-  "e08ae9f9f728fc6b": "quota aware priority account pool routing strategy"
+  "e08ae9f9f728fc6b": "quota aware priority account pool routing strategy",
+  "1be96d7be1972dd9": "로컬 사용량 기록",
+  "67cb2cd6f203ea98": "로컬 사용량 기록을 읽습니다."
 }

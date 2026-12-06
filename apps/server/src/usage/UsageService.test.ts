@@ -2989,6 +2989,159 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("reads ZCode and Qwen records only for the ACP instances that run them", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      yield* Effect.promise(async () => {
+        const zcode = NodePath.join(home, ".zcode", "cli", "db");
+        await NodeFSP.mkdir(zcode, { recursive: true });
+        const db = new NodeSqlite.DatabaseSync(NodePath.join(zcode, "db.sqlite"));
+        try {
+          db.exec(
+            "CREATE TABLE model_usage (id TEXT, session_id TEXT, model_id TEXT, started_at INTEGER, input_tokens INTEGER, output_tokens INTEGER, reasoning_tokens INTEGER, cache_creation_input_tokens INTEGER, cache_read_input_tokens INTEGER)",
+          );
+          const insert = db.prepare(
+            "INSERT INTO model_usage VALUES (?, 'session', ?, ?, ?, ?, 0, ?, ?)",
+          );
+          const at = Date.parse("2026-08-01T10:00:00Z");
+          // ZCode's input includes cache reads and writes; a failed request records no tokens.
+          insert.run("flash", "GLM-5.3-Flash", at, 1000, 7, 100, 600);
+          insert.run("failed", "GLM-5.3-Flash", at, 0, 0, 0, 0);
+          insert.run("glm-53", "GLM-5.3", at, 1000, 7, 100, 600);
+          insert.run("glm-54", "GLM-5.4", at, 1000, 7, 100, 600);
+        } finally {
+          db.close();
+        }
+        const qwen = NodePath.join(home, ".qwen", "usage");
+        await NodeFSP.mkdir(qwen, { recursive: true });
+        const line = (id: string, authType: string, output: number, total: number) =>
+          `${JSON.stringify({
+            schemaVersion: 1,
+            id,
+            timestamp: "2026-08-01T10:00:00Z",
+            sessionId: "session",
+            model: "qwen4-max",
+            authType,
+            inputTokens: 100,
+            outputTokens: output,
+            cachedTokens: 40,
+            thoughtsTokens: 20,
+            totalTokens: total,
+          })}\n`;
+        // Output includes thoughts by sign-in type, unless the total says otherwise.
+        await NodeFSP.writeFile(
+          NodePath.join(qwen, "token-usage-2026-08.jsonl"),
+          line("a", "openai", 50, 150) + line("b", "gemini", 30, 150) + line("c", "gemini", 5, 0),
+        );
+      });
+      const instance = (config: Record<string, string>) => ({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        enabled: true,
+        config,
+      });
+      const instances = {
+        [ProviderInstanceId.make("zcode")]: instance({
+          source: "local",
+          commandPath: "/opt/bin/zcode-acp-bridge",
+        }),
+        [ProviderInstanceId.make("qwen")]: instance({ source: "registry", agentId: "qwen-code" }),
+        // A local command decides on its own, whatever registry id the form left behind.
+        [ProviderInstanceId.make("other")]: instance({
+          source: "local",
+          commandPath: "/opt/bin/other-acp",
+          agentId: "qwen-code",
+        }),
+      };
+      yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        // layerService grants every initial instance, so the grants are withdrawn here.
+        yield* settingsService.updateSettings({ providerInstances: instances });
+        const service = yield* UsageService.make;
+        const asked = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          asked.accessRequests
+            ?.filter((request) => request.driver === "acpRegistry")
+            .map((request) => [request.instanceId, request.provider]),
+          [
+            [ProviderInstanceId.make("zcode"), "zcode"],
+            [ProviderInstanceId.make("qwen"), "qwen"],
+          ],
+        );
+        assert.deepStrictEqual(asked.buckets, []);
+
+        yield* settingsService.updateSettings({
+          providerInstances: Object.fromEntries(
+            Object.entries(instances).map(([id, value]) => [
+              id,
+              { ...value, usageAccess: "allowed" as const },
+            ]),
+          ),
+        });
+        const summary = yield* service.readSummary(WINDOW);
+        const glm53 = summary.buckets.find(({ model }) => model === "GLM-5.3");
+        const glm54 = summary.buckets.find(({ model }) => model === "GLM-5.4");
+        assert.isAbove(glm53?.costUsd ?? 0, 0);
+        assert.strictEqual(glm54?.costSource, "modelPriced");
+        assert.strictEqual(glm54?.costUsd, glm53?.costUsd);
+        assert.deepStrictEqual(
+          summary.buckets
+            .filter(({ model }) => model !== "GLM-5.3" && model !== "GLM-5.4")
+            .map(({ provider, model, totals, costSource }) => ({
+              provider,
+              model,
+              totals,
+              costSource,
+            }))
+            .sort((a, b) => a.provider.localeCompare(b.provider)),
+          [
+            {
+              provider: "qwen",
+              model: "qwen4-max",
+              totals: {
+                uncachedInputTokens: 180,
+                cachedInputTokens: 120,
+                cacheCreationTokens: 0,
+                outputTokens: 50 + 50 + 25,
+                reasoningTokens: 60,
+              },
+              costSource: "modelPriced",
+            },
+            {
+              provider: "zcode",
+              model: "GLM-5.3-Flash",
+              totals: {
+                uncachedInputTokens: 300,
+                cachedInputTokens: 600,
+                cacheCreationTokens: 100,
+                outputTokens: 7,
+                reasoningTokens: 0,
+              },
+              costSource: "modelPriced",
+            },
+          ],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-acp-agent-test",
+            home,
+            settings: { providerInstances: {} },
+            ratesDocument: {
+              "zai/glm-5.3": {
+                input_cost_per_token: 3e-6,
+                output_cost_per_token: 4e-6,
+                cache_read_input_token_cost: 1e-6,
+              },
+              "zai/glm-5.3-flash": { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 },
+              "dashscope/qwen4-max": { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "uses explicit account settings before environment and default homes, then refreshes them",
     () =>
