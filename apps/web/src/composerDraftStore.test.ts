@@ -1196,12 +1196,17 @@ describe("composerDraftStore project draft thread mapping", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
     const sentDraft = useComposerDraftStore.getState().getDraftSession(draftId)!;
+    store.setModelSelection(draftId, modelSelection(CLAUDE_AGENT_DRIVER, "opus"), {
+      explicit: true,
+    });
+    const launchPick = draftByKey(draftId)!.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE]!;
+    store.clearComposerContent(draftId, launchPick);
     markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
     const freshId = DraftId.make("fresh-background-draft");
     store.setProjectDraftThreadId(projectRef, freshId, { threadId: ThreadId.make("fresh-thread") });
     store.setPrompt(freshId, "new work");
     store.setDraftThreadContext(draftId, { branch: "retry-base" });
-    restoreFailedDraftThread(draftId, sentDraft, ThreadId.make("retry-thread"));
+    restoreFailedDraftThread(draftId, sentDraft, ThreadId.make("retry-thread"), launchPick);
     store.setPrompt(draftId, "retry work");
     expect(useComposerDraftStore.getState().getDraftSession(draftId)?.promotedTo).toBeNull();
     expect(useComposerDraftStore.getState().getDraftSession(draftId)?.threadId).toBe(
@@ -1210,12 +1215,18 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch).toBe("retry-base");
     expect(draftByKey(freshId)?.prompt).toBe("new work");
     expect(draftByKey(draftId)?.prompt).toBe("retry work");
+    expect(draftByKey(draftId)?.modelSelectionExplicit).toBe(true);
   });
 
-  it("moves composer edits made during promotion to the canonical thread", () => {
+  it.each([false, true])("promotes the draft with a newer model pick: %s", (pickedAgain) => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    const selection = modelSelection(CLAUDE_AGENT_DRIVER, "opus");
+    store.setModelSelection(draftId, selection, { explicit: true });
+    const launchPick = draftByKey(draftId)!.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE]!;
+    if (pickedAgain) store.setModelSelection(draftId, selection, { explicit: true });
     markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
+    store.clearComposerContent(draftId, launchPick);
     store.setPrompt(draftId, "typed during setup");
 
     finalizePromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
@@ -1224,6 +1235,9 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(useComposerDraftStore.getState().getDraftThread(draftId)).toBeNull();
     expect(draftByKey(draftId)).toBeUndefined();
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("typed during setup");
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionExplicit === true).toBe(
+      pickedAgain,
+    );
   });
 
   it("finalizes a matching materialized draft even when promotion was not pre-marked", () => {

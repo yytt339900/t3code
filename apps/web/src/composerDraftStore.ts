@@ -779,7 +779,7 @@ interface ComposerDraftStoreState {
     images: ReadonlyArray<ComposerImageAttachment>,
     attachments: ReadonlyArray<PersistedComposerImageAttachment>,
   ) => Promise<void>;
-  clearComposerContent: (threadRef: ComposerThreadTarget) => void;
+  clearComposerContent: (threadRef: ComposerThreadTarget, launchModelPick?: ModelSelection) => void;
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
   /** Moves all user content into a destination that has none; otherwise leaves both drafts alone. */
@@ -948,6 +948,17 @@ function composerDraftContent({
   ...content
 }: ComposerThreadDraftState) {
   return content;
+}
+
+function stillHasLaunchPick(
+  draft: ComposerThreadDraftState | undefined,
+  pick: ModelSelection | undefined,
+) {
+  return (
+    pick !== undefined &&
+    draft?.activeProvider === pick.instanceId &&
+    draft.modelSelectionByProvider[pick.instanceId] === pick
+  );
 }
 
 export function composerFileDedupKey(
@@ -4496,7 +4507,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }
           await get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
         },
-        clearComposerContent: (threadRef) => {
+        clearComposerContent: (threadRef, launchModelPick) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -4510,6 +4521,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...current,
               ...composerDraftContent(createEmptyThreadDraft()),
             };
+            // The account pool can route the launch to another instance. Only a later pick
+            // should override the account the server selected for the thread.
+            if (stillHasLaunchPick(current, launchModelPick))
+              delete nextDraft.modelSelectionExplicit;
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -4853,8 +4868,17 @@ export function restoreFailedDraftThread(
   draftId: DraftId,
   draftThread: DraftThreadState,
   threadId: ThreadId,
+  launchModelPick?: ModelSelection,
 ): void {
   useComposerDraftStore.setState((state) => ({
+    ...(stillHasLaunchPick(state.draftsByThreadKey[draftId], launchModelPick)
+      ? {
+          draftsByThreadKey: {
+            ...state.draftsByThreadKey,
+            [draftId]: { ...state.draftsByThreadKey[draftId]!, modelSelectionExplicit: true },
+          },
+        }
+      : {}),
     draftThreadsByThreadKey: {
       ...state.draftThreadsByThreadKey,
       [draftId]: {
