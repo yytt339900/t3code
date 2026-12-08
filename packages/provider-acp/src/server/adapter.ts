@@ -1981,6 +1981,7 @@ interface ActiveAcpTurn {
   readonly stoppedToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  readonly toolLastUpdatedAt: Map<string, number>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
@@ -2036,6 +2037,7 @@ interface ActiveAcpTurn {
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
   backgroundFinalizeGeneration: number;
+  postSettleHoldGeneration: number;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
@@ -3471,10 +3473,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
-            if (
-              promptInactivityTimeoutMillis === undefined &&
-              flavor.postSettleCommandHold === undefined
-            ) {
+            if (promptInactivityTimeoutMillis === undefined) {
               return;
             }
             if (
@@ -5937,6 +5936,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? toolCall
               : { ...toolCall, backgroundCommandTaskId },
           );
+          context.toolLastUpdatedAt.set(toolCall.toolCallId, yield* Clock.currentTimeMillis);
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
           if (
@@ -7282,7 +7282,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
+                const wasReplyOpen = context.replyOpen;
                 context.replyOpen = false;
+                if (wasReplyOpen && context.promptSettled) {
+                  yield* closeTextStreams(context);
+                }
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
@@ -10435,27 +10439,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (!context.promptSettled || context.finalized) return;
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
-              toolStatus(tool.status) === "running" && hold.isCommand(tool);
-            let quietSince = yield* Clock.currentTimeMillis;
+              toolStatus(tool.status) === "running" &&
+              !context.unawaitedToolCallIds.has(tool.toolCallId) &&
+              hold.isCommand(tool);
+            context.postSettleHoldGeneration += 1;
+            const generation = context.postSettleHoldGeneration;
+            let holdFloor = 0;
             // Armed even without a command yet: a pending reply can still start one.
             yield* Effect.gen(function* () {
-              while (!context.finalized) {
-                quietSince = Math.max(quietSince, context.lastProgressAt);
+              while (
+                !context.finalized &&
+                context.promptSettled &&
+                context.postSettleHoldGeneration === generation
+              ) {
                 const now = yield* Clock.currentTimeMillis;
-                const remaining = quietSince + timeoutMillis - now;
+                const runningCommands = [...context.tools.values()].filter(isRunningCommand);
+                if (runningCommands.length === 0) {
+                  const waitUntil = Math.max(holdFloor, now) + timeoutMillis;
+                  yield* Effect.sleep(Duration.millis(Math.max(1, waitUntil - now)));
+                  continue;
+                }
+                let latestCommandActivity = holdFloor;
+                for (const tool of runningCommands) {
+                  const updatedAt = context.toolLastUpdatedAt.get(tool.toolCallId) ?? 0;
+                  if (updatedAt > latestCommandActivity) latestCommandActivity = updatedAt;
+                }
+                const remaining = latestCommandActivity + timeoutMillis - now;
                 if (remaining > 0) {
                   yield* Effect.sleep(Duration.millis(remaining));
                   continue;
                 }
-                if (
-                  context.tools.values().some(isRunningCommand) &&
-                  !hasDeferredBackgroundWork(context, isRunningCommand)
-                ) {
+                if (!hasDeferredBackgroundWork(context, isRunningCommand)) {
                   yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
                   return;
                 }
                 // Something else still holds the turn; count silence again once it clears.
-                quietSince = now;
+                holdFloor = now;
               }
             }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           },
@@ -11262,6 +11281,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
+              toolLastUpdatedAt: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
               pendingSubagentNotifications: new Map(),
@@ -11288,6 +11308,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptStarted,
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
+              postSettleHoldGeneration: 0,
               replyOpen: false,
               nativePromptId: undefined,
               lastProgressAt: 0,
@@ -11625,9 +11646,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
                   context.backgroundFinalizeGeneration += 1;
+                  context.postSettleHoldGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
                   if (previousPromptSettled) {
+                    const hold = flavor.postSettleCommandHold;
+                    if (hold !== undefined) {
+                      // A follow-up prompt after settlement should not stay wedged on an
+                      // earlier command whose terminal update never arrived; late updates
+                      // still project via detachedUnawaitedTools and offer a continuation.
+                      for (const tool of context.tools.values()) {
+                        if (toolStatus(tool.status) === "running" && hold.isCommand(tool)) {
+                          context.unawaitedToolCallIds.add(tool.toolCallId);
+                        }
+                      }
+                    }
                     context.promptWireSettled = yield* Deferred.make<void, never>();
                     context.promptDispatched = yield* Deferred.make<void, never>();
                   }

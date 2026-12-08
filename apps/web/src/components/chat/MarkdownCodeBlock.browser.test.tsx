@@ -54,3 +54,43 @@ it("copies a fenced command without the fence's closing newline", async () => {
   await screen.getByRole("button", { name: "Copy code" }).click();
   await vi.waitFor(() => expect(write).toHaveBeenCalledWith("sudo pacman -S patchelf"));
 });
+
+it("keeps the copy button pinned to the top of the scroll container when scrolling a long code block", async () => {
+  await ensureClientSettingsHydrated();
+  const longCode = Array.from({ length: 80 }, (_, index) => `const line${index} = ${index};`).join(
+    "\n",
+  );
+  await using screen = await render(
+    <div
+      data-testid="scroll-host"
+      style={{ height: "200px", overflowY: "auto", overflowX: "hidden" }}
+    >
+      <MarkdownCodeBlock
+        code={longCode}
+        language="ts"
+        fenceTitle={null}
+        theme="light"
+        isStreaming={false}
+      >
+        <pre>
+          <code>{longCode}</code>
+        </pre>
+      </MarkdownCodeBlock>
+    </div>,
+    { router: false },
+  );
+
+  const host = screen.container.querySelector<HTMLElement>('[data-testid="scroll-host"]');
+  const header = screen.container.querySelector<HTMLElement>(".chat-markdown-codeblock-header");
+  expect(host).not.toBeNull();
+  expect(header).not.toBeNull();
+
+  host!.scrollTop = 300;
+  await vi.waitFor(() => {
+    const hostRect = host!.getBoundingClientRect();
+    const headerRect = header!.getBoundingClientRect();
+    expect(headerRect.top).toBeGreaterThanOrEqual(hostRect.top - 1);
+    expect(headerRect.top).toBeLessThanOrEqual(hostRect.top + 8);
+  });
+  await expect.element(screen.getByRole("button", { name: "Copy code" })).toBeVisible();
+});

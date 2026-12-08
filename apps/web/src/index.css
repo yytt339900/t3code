@@ -1580,6 +1580,7 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
 }
 
 html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
+  background-color: var(--code-background);
   color: color-mix(in srgb, var(--code-foreground) 72%, transparent);
 }
 
@@ -2262,8 +2263,17 @@ code {
   background: color-mix(in srgb, var(--contrast-border) 78%, transparent);
 }
 
+.messages-timeline-scroll.topbar-scroll-fade {
+  --chat-codeblock-sticky-top: var(--workspace-titlebar-scroll-fade-height);
+}
+
 :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
+  background-color: var(--secondary);
   color: color-mix(in srgb, var(--contrast-foreground) 72%, transparent);
+}
+
+.dark :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
+  background-color: color-mix(in srgb, var(--input) 32%, var(--background));
 }
 
 :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock pre {

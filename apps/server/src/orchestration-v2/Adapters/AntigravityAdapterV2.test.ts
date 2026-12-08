@@ -2167,6 +2167,121 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "expires a silent command on its own silence and closes post-settle replies on usage_update",
+    () =>
+      Effect.gen(function* () {
+        const { usage, send, startTurn, until, throughPromptSettled } =
+          yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+        yield* startTurn(1, false);
+        yield* throughPromptSettled;
+
+        // Unrelated continuation work 20 minutes later does not extend the silent command's hold.
+        yield* TestClock.adjust("20 minutes");
+        const secondCommand = { toolCallId: "call_second", kind: "execute", title: "pnpm build" };
+        yield* send({ sessionUpdate: "tool_call", ...secondCommand, status: "in_progress" });
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...secondCommand,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Build succeeded." },
+        });
+        yield* send(usage);
+        const closedReply = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.status === "completed" &&
+            event.turnItem.text.includes("Build succeeded."),
+        );
+        assert.isTrue(
+          closedReply.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.status === "completed",
+          ),
+          "usage_update closes a post-settle reply even while an older command still holds the turn",
+        );
+
+        // Only 11 more minutes (31 total since the first command's last update) settles the turn.
+        yield* TestClock.adjust("11 minutes");
+        const run = yield* until((event) => event.type === "turn.terminal");
+        const terminal = run.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "detaches a silent post-settle command when a follow-up steer runs and still wakes if it ends later",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          {
+            agentVersion: "1.5.11",
+            holdsFirstPrompt: false,
+          },
+        );
+        const {
+          session,
+          providerThread,
+          command,
+          offers,
+          send,
+          startTurn,
+          until,
+          throughPromptSettled,
+        } = opened;
+        yield* startTurn(1, false);
+        const prompt = yield* throughPromptSettled;
+        const providerTurnId = prompt.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+
+        yield* session.steerTurn({
+          threadId: opened.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-steer-after-silent-command"),
+            text: "Follow up without waiting",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* opened.releaseSteer;
+        const run = yield* until((event) => event.type === "turn.terminal");
+        const terminal = run.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "completed",
+          "the follow-up prompt settles without being wedged on the earlier silent command",
+        );
+        assert.lengthOf(offers, 0);
+
+        // If that earlier command really was still running and finishes later, it still wakes the thread.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        assert.lengthOf(
+          offers,
+          1,
+          "a late completion from the detached command offers a continuation",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps a silent scheduled wake in its run past the command hold bound", () =>
     Effect.gen(function* () {
       const { usage, offers, send, startTurn, until, throughPromptSettled } =
