@@ -1,6 +1,6 @@
 import {
   CHATGPT_USAGE_URL,
-  collectHttpQuotaSources,
+  collectHttpQuotaPools,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -39,6 +39,7 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { UsageProviderIcon } from "./UsageProviderIcon";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -76,6 +77,47 @@ function AccountChip({ email }: { readonly email: string }) {
   );
 }
 
+function PoolDriverIcon({
+  driver,
+  displayName,
+  accentColor,
+  showBadge,
+  indicatorBackground,
+  className,
+}: {
+  readonly driver: LimitAccount["driver"];
+  readonly displayName: string;
+  readonly accentColor?: string | undefined;
+  readonly showBadge?: boolean | undefined;
+  readonly indicatorBackground: string;
+  readonly className?: string | undefined;
+}) {
+  const brandIcon = driver === "zcode" ? "zcode" : driver === "qwen" ? "qwen" : null;
+  if (brandIcon !== null) {
+    return (
+      <span
+        className={cn(
+          "relative inline-flex size-5 shrink-0 items-center justify-center",
+          className,
+        )}
+      >
+        <UsageProviderIcon provider={brandIcon} className="size-4 text-foreground/80" />
+      </span>
+    );
+  }
+  return (
+    <ProviderInstanceIcon
+      driverKind={driver}
+      displayName={displayName}
+      accentColor={accentColor}
+      {...(showBadge !== undefined ? { showBadge } : {})}
+      indicatorBackground={indicatorBackground}
+      className={cn("size-5", className)}
+      iconClassName="size-4 text-foreground/80"
+    />
+  );
+}
+
 function AccountAvatar({
   account,
   className,
@@ -83,20 +125,19 @@ function AccountAvatar({
   readonly account: LimitAccount;
   readonly className?: string;
 }) {
-  if (account.redeem) {
+  if (account.redeem || account.driver === "zcode" || account.driver === "qwen") {
     return (
-      <ProviderInstanceIcon
-        driverKind={account.driver}
+      <PoolDriverIcon
+        driver={account.driver}
         displayName={
           account.displayName ??
           providerClients.get(account.driver)?.label ??
           String(account.driver)
         }
         accentColor={account.accentColor}
-        showBadge={Boolean(account.displayName)}
+        showBadge={Boolean(account.redeem && account.displayName)}
         indicatorBackground="var(--popover)"
-        className={cn("size-5", className)}
-        iconClassName="size-4 text-foreground/80"
+        className={className}
       />
     );
   }
@@ -646,20 +687,26 @@ function PoolWindowCard({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
+function PoolSection({
+  pool,
+  now,
+  label: explicitLabel,
+}: {
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly label?: string | undefined;
+}) {
   const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const label = explicitLabel ?? providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
       <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-        <ProviderInstanceIcon
-          driverKind={pool.driver}
+        <PoolDriverIcon
+          driver={pool.driver}
           displayName={label}
           indicatorBackground="var(--background)"
-          className="size-5"
-          iconClassName="size-4 text-foreground/80"
         />
         {label}
       </h2>
@@ -693,15 +740,16 @@ export function UsageLimitsPooled({
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  const quotaSources = collectHttpQuotaSources(presentations);
+  const httpPools = collectHttpQuotaPools(presentations, now);
+  const allPools = [...pools, ...httpPools.map((entry) => entry.pool)];
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
+      httpPools.length === 0 &&
       notices.length === 0 &&
-      externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      externalLinks.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
@@ -712,6 +760,11 @@ export function UsageLimitsPooled({
             <PoolSection pool={pool} now={now} />
           </Fragment>
         ))}
+        {httpPools.map((entry) => (
+          <Fragment key={entry.key}>
+            <PoolSection pool={entry.pool} label={entry.label} now={now} />
+          </Fragment>
+        ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>
@@ -720,37 +773,12 @@ export function UsageLimitsPooled({
               handle={segmentPopover}
               actions={segmentPopoverActions}
               payload={payload}
-              pools={pools}
+              pools={allPools}
               now={now}
             />
           ) : null
         }
       </Popover>
-      {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-3 rounded-xl border p-4">
-          <h2 className="text-sm font-medium">{source.label}</h2>
-          {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1">
-              <h3 className="text-sm font-medium">{account.label}</h3>
-              {account.windows.map((window) => {
-                const reset = formatResetsIn(window, now, m);
-                return (
-                  <div
-                    key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
-                  >
-                    <span>{window.label}</span>
-                    <span>
-                      {gt`${{ remaining: remainingPercent(window) }}% left`}
-                      {reset ? ` · ${reset}` : ""}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </section>
-      ))}
       {externalLinks.map((link) => (
         <section
           key={link.url}

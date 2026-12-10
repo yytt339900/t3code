@@ -12,6 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
+  httpQuotaAccountDriver,
   type LimitPace,
   paceOf,
   paceRemainingPercent,
@@ -404,9 +405,23 @@ export function UsageLimitsSection({
               providers: config.providers.filter((provider) => isVisible(provider.driver)),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
+                const quotaAccounts = source.quotaAccounts?.filter((account) =>
+                  isVisible(httpQuotaAccountDriver(account, config.providers)),
+                );
+                const droppedCliproxy = accounts.length === 0 && source.accounts.length > 0;
+                const droppedHttp =
+                  quotaAccounts !== undefined &&
+                  quotaAccounts.length === 0 &&
+                  (source.quotaAccounts?.length ?? 0) > 0;
+                return droppedCliproxy || droppedHttp
                   ? []
-                  : [{ ...source, accounts }];
+                  : [
+                      {
+                        ...source,
+                        accounts,
+                        ...(quotaAccounts !== undefined ? { quotaAccounts } : {}),
+                      },
+                    ];
               }),
             },
           },

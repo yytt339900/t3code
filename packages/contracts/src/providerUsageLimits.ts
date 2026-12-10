@@ -92,6 +92,7 @@ export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
 export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
+  plan: Schema.optional(TrimmedNonEmptyString),
   providerInstanceId: Schema.optional(ProviderInstanceId),
   windows: Schema.Array(
     Schema.Struct({
@@ -100,9 +101,11 @@ export const HttpQuotaAccount = Schema.Struct({
       label: ServerProviderUsageWindow.fields.label,
       usedPercent: ServerProviderUsageWindow.fields.usedPercent,
       resetsAt: ServerProviderUsageWindow.fields.resetsAt,
+      windowDurationMins: ServerProviderUsageWindow.fields.windowDurationMins,
     }),
   ),
 });
+export type HttpQuotaAccount = typeof HttpQuotaAccount.Type;
 
 export const HttpQuotaResponse = Schema.Struct({
   version: Schema.Literal(1),

@@ -4,7 +4,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  collectHttpQuotaSources,
+  collectHttpQuotaPools,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -462,7 +462,15 @@ export function UsageLimitsSection({
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const quotaSources = collectHttpQuotaSources(selected);
+  const httpPools = collectHttpQuotaPools(selected, now);
+  const sections = [
+    ...pools.map((pool) => ({
+      key: String(pool.driver),
+      label: providerClients.get(pool.driver)?.label ?? pool.driver,
+      pool,
+    })),
+    ...httpPools,
+  ];
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
@@ -470,49 +478,24 @@ export function UsageLimitsSection({
   const gt = useGT();
   return (
     <View className="gap-6">
-      {pools.length === 0 &&
+      {sections.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
-      externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      externalLinks.length === 0 ? (
         <Text className="py-12 text-center text-base text-foreground-muted">
           {selected.size === 0
             ? gt`Select an environment to see limits.`
             : gt`No provider on the selected environments reports subscription limits.`}
         </Text>
       ) : null}
-      {quotaSources.map((source) => (
-        <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
-          <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
-          {source.quotaAccounts?.map((account) => (
-            <View key={account.id} className="gap-1">
-              <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
-              {account.windows.map((window) => {
-                const reset = resetLabels(window, now, m);
-                return (
-                  <View key={window.id} className="flex-row justify-between gap-3">
-                    <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                    <Text className="text-sm text-foreground-muted">
-                      {gt`${{ remaining: remainingPercent(window) }}% left`}
-                      {reset ? ` · ${reset.compact}` : ""}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          ))}
-        </View>
-      ))}
-      {pools.map((pool) => {
+      {sections.map(({ key, label, pool }) => {
         const windows = displayLimitWindows(pool);
         return (
-          <Fragment key={pool.driver}>
+          <Fragment key={key}>
             <View className="gap-3">
               <View className="flex-row items-center gap-2 px-1">
                 <ProviderIcon provider={pool.driver} size={18} />
-                <Text className="text-base font-t3-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
-                </Text>
+                <Text className="text-base font-t3-medium text-foreground">{label}</Text>
               </View>
               {windows.map((window) => {
                 const details =
@@ -607,11 +590,15 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
-  const accounts = collectLimitAccounts(selected);
-  const account = accounts.find((candidate) => candidate.key === accountKey);
-  const pool = collectLimitPools(accounts, now)
-    .find((candidate) => candidate.driver === account?.driver)
-    ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
+  const nativePools = collectLimitPools(collectLimitAccounts(selected), now);
+  const allPools = [...nativePools, ...collectHttpQuotaPools(selected, now).map((e) => e.pool)];
+  const matchedPool = allPools.find((candidate) =>
+    candidate.accounts.some((candidateAccount) => candidateAccount.key === accountKey),
+  );
+  const account = matchedPool?.accounts.find((candidate) => candidate.key === accountKey);
+  const pool = matchedPool?.windows.find(
+    (candidate) => candidate.id === windowId && candidate.kind === windowKind,
+  );
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);

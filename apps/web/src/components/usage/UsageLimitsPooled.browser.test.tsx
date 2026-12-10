@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
@@ -101,5 +102,94 @@ describe("UsageLimitsPooled next refill", () => {
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T18:00:00Z")} />,
     );
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
+  });
+});
+
+describe("UsageLimitsPooled HTTP quota pools", () => {
+  it("renders ZCode HTTP quotas with the same pooled cards, pace mark, and popover as native providers", async () => {
+    const antigravity: ServerProvider = {
+      ...managedChatGpt("antigravity", "Antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "5-hour · Gemini",
+            usedPercent: 22,
+            resetsAt: "2026-10-25T17:12:00.000Z",
+            windowDurationMins: 300,
+          },
+        ],
+      },
+    };
+    const zcodeInstance: ServerProvider = {
+      ...managedChatGpt("zcode", "ZCode"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      usageLimits: undefined,
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desk"),
+        {
+          entry: { target: { label: "Desk" } },
+          serverConfig: {
+            providers: [antigravity, zcodeInstance],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("http-127.0.0.1-47911"),
+                kind: "http" as const,
+                label: "ZCode",
+                checkedAt,
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "zcode",
+                    label: "ZCode · GLM Coding Plan Lite",
+                    providerInstanceId: ProviderInstanceId.make("zcode"),
+                    windows: [
+                      {
+                        id: "5h",
+                        kind: "session" as const,
+                        label: "5-hour",
+                        usedPercent: 100,
+                        resetsAt: "2026-10-25T17:02:00.000Z",
+                        windowDurationMins: 300,
+                      },
+                      {
+                        id: "1w",
+                        kind: "weekly" as const,
+                        label: "Weekly",
+                        usedPercent: 24,
+                        resetsAt: "2026-10-26T15:35:00.000Z",
+                        windowDurationMins: 10_080,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+    );
+
+    const headings = Array.from(screen.container.querySelectorAll("h2")).map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(headings).toEqual(["Antigravity", "ZCode"]);
+    await expect.element(screen.getByText("5-hour")).toBeVisible();
+    await expect.element(screen.getByText("Weekly")).toBeVisible();
+    await expect.element(screen.getByText("0%", { exact: true }).first()).toBeVisible();
+    await expect.element(screen.getByText("76%", { exact: true }).first()).toBeVisible();
+
+    const weeklyBar = screen.getByRole("button", { name: /ZCode: 76% left/ });
+    await weeklyBar.click();
+    await expect.element(screen.getByText("GLM Coding Plan Lite")).toBeVisible();
+    await expect.element(screen.getByText("14% left by now")).toBeVisible();
   });
 });

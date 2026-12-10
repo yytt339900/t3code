@@ -1,8 +1,10 @@
 import {
   type EnvironmentId,
+  type HttpQuotaAccount,
   type ModelSelection,
   type ServerSettings,
   type ProjectId,
+  ProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
@@ -330,23 +332,127 @@ export interface LimitAccount {
   readonly limits: ServerProviderUsageLimits;
 }
 
-export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
-  return [...presentations].flatMap(([environmentId, presentation]) =>
-    (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
-      source.kind === "http" && source.quotaAccounts?.length
-        ? [
-            {
-              ...source,
-              key: `${environmentId}:${source.id}`,
-              label:
-                presentations.size > 1
-                  ? `${presentation.entry.target.label} · ${source.label}`
-                  : source.label,
-            },
-          ]
-        : [],
-    ),
-  );
+const HTTP_FALLBACK_DRIVER = ProviderDriverKind.make("http");
+const ZCODE_DRIVER = ProviderDriverKind.make("zcode");
+const QWEN_DRIVER = ProviderDriverKind.make("qwen");
+
+export function httpQuotaAccountDriver(
+  account: HttpQuotaAccount,
+  providers: readonly ServerProvider[] = [],
+): ServerProvider["driver"] {
+  const linked = account.providerInstanceId
+    ? providers.find((provider) => provider.instanceId === account.providerInstanceId)
+    : undefined;
+  if (linked && linked.driver !== "acpRegistry") return linked.driver;
+  const id = account.id.trim().toLowerCase();
+  const instanceId = account.providerInstanceId?.toLowerCase() ?? "";
+  const linkedName = linked?.displayName?.trim() ?? "";
+  if (id === "zcode" || /\bzcode\b/.test(instanceId) || /^zcode\b/i.test(linkedName)) {
+    return ZCODE_DRIVER;
+  }
+  if (id === "qwen" || /\bqwen\b/.test(instanceId) || /^qwen\b/i.test(linkedName)) {
+    return QWEN_DRIVER;
+  }
+  return linked?.driver ?? HTTP_FALLBACK_DRIVER;
+}
+
+function parseHttpAccountIdentity(account: HttpQuotaAccount): {
+  readonly displayName: string;
+  readonly plan: string | undefined;
+} {
+  if (account.plan !== undefined) {
+    return { displayName: account.label, plan: account.plan };
+  }
+  const separator = account.label.indexOf(" · ");
+  if (separator > 0) {
+    const head = account.label.slice(0, separator).trim();
+    const tail = account.label.slice(separator + 3).trim();
+    if (head && tail) return { displayName: head, plan: tail };
+  }
+  return { displayName: account.label, plan: undefined };
+}
+
+export interface HttpQuotaPool {
+  readonly key: string;
+  readonly label: string;
+  readonly pool: LimitPool;
+}
+
+export function collectHttpQuotaPools(
+  presentations: LimitPresentations,
+  now: number,
+): readonly HttpQuotaPool[] {
+  const groups = new Map<
+    string,
+    {
+      readonly driver: ServerProvider["driver"];
+      readonly label: string;
+      readonly accounts: Map<string, LimitAccount>;
+    }
+  >();
+  for (const [environmentId, presentation] of presentations) {
+    const providers = presentation.serverConfig?.providers ?? [];
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.kind !== "http") continue;
+      const sourceLabel =
+        presentations.size > 1
+          ? `${presentation.entry.target.label} · ${source.label}`
+          : source.label;
+      for (const account of source.quotaAccounts ?? []) {
+        if (account.windows.length === 0) continue;
+        const linked = account.providerInstanceId
+          ? providers.find((provider) => provider.instanceId === account.providerInstanceId)
+          : undefined;
+        const driver = httpQuotaAccountDriver(account, providers);
+        const { displayName, plan } = parseHttpAccountIdentity(account);
+        const knownBrand = driver !== HTTP_FALLBACK_DRIVER && driver !== "acpRegistry";
+        const groupKey = knownBrand
+          ? `http:brand:${driver}`
+          : `http:source:${hubIdentity(environmentId, source)}`;
+        const groupLabel = knownBrand
+          ? linked?.displayName?.trim() ||
+            (driver === ZCODE_DRIVER
+              ? "ZCode"
+              : driver === QWEN_DRIVER
+                ? "Qwen Code"
+                : (PROVIDER_DISPLAY_NAMES[driver] ?? displayName))
+          : source.label;
+        let group = groups.get(groupKey);
+        if (!group) {
+          group = { driver, label: groupLabel, accounts: new Map() };
+          groups.set(groupKey, group);
+        }
+        const key = `${hubIdentity(environmentId, source)}:${account.id}`;
+        const next: LimitAccount = {
+          key,
+          driver,
+          displayName,
+          email: undefined,
+          plan,
+          accentColor: linked?.accentColor,
+          environments: [],
+          sourceLabel,
+          redeem: null,
+          limits: {
+            checkedAt: source.checkedAt,
+            windows: account.windows,
+          },
+        };
+        const previous = group.accounts.get(key);
+        if (
+          !previous ||
+          Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt)
+        ) {
+          group.accounts.set(key, next);
+        }
+      }
+    }
+  }
+  return [...groups].map(([key, group]) => ({
+    key,
+    label: group.label,
+    pool: buildLimitPool(group.driver, [...group.accounts.values()], now),
+  }));
 }
 
 function nativeDisplayLimits(driver: ServerProvider["driver"], limits: ServerProviderUsageLimits) {
@@ -596,6 +702,32 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   other: 3,
 };
 
+function buildLimitPool(
+  driver: ServerProvider["driver"],
+  members: readonly LimitAccount[],
+  now: number,
+): LimitPool {
+  const orderWindow = members
+    .flatMap((account) => account.limits.windows)
+    .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
+  const orderReset = (account: LimitAccount) => {
+    const window = account.limits.windows.find(
+      (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
+    );
+    return (
+      (window ? resetMillis(poolMember(account, window, now).window) : null) ??
+      Number.POSITIVE_INFINITY
+    );
+  };
+  const sorted = [...members].sort(
+    (left, right) =>
+      orderReset(left) - orderReset(right) ||
+      accountSortName(left).localeCompare(accountSortName(right)) ||
+      left.key.localeCompare(right.key),
+  );
+  return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
+}
+
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
@@ -606,27 +738,7 @@ export function collectLimitPools(
     if (list) list.push(account);
     else byDriver.set(account.driver, [account]);
   }
-  return [...byDriver].map(([driver, members]) => {
-    const orderWindow = members
-      .flatMap((account) => account.limits.windows)
-      .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
-    const orderReset = (account: LimitAccount) => {
-      const window = account.limits.windows.find(
-        (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
-      );
-      return (
-        (window ? resetMillis(poolMember(account, window, now).window) : null) ??
-        Number.POSITIVE_INFINITY
-      );
-    };
-    const sorted = [...members].sort(
-      (left, right) =>
-        orderReset(left) - orderReset(right) ||
-        accountSortName(left).localeCompare(accountSortName(right)) ||
-        left.key.localeCompare(right.key),
-    );
-    return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
-  });
+  return [...byDriver].map(([driver, members]) => buildLimitPool(driver, members, now));
 }
 
 function accountSortName(account: LimitAccount): string {

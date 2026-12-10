@@ -126,6 +126,10 @@ export function collectLimitNotices(
         const notice = limitsNotice(account.usageLimits, resolve);
         notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
       }
+      for (const account of source.quotaAccounts ?? []) {
+        if (account.windows.length > 0) continue;
+        notices.add(label(environmentLabel, account.label));
+      }
     }
   }
   return [...notices];

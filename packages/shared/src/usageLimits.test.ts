@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  collectHttpQuotaPools,
   displayLimitWindows,
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
@@ -2109,5 +2110,90 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("collectHttpQuotaPools", () => {
+  it("builds pooled limit cards with brand identity, parsed plan, and pace from HTTP quota sources", () => {
+    const zcodeInstance = provider({
+      instanceId: ProviderInstanceId.make("zcode"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "ZCode",
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [zcodeInstance],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("http-127.0.0.1-47911"),
+                kind: "http" as const,
+                label: "ZCode",
+                checkedAt: "2026-09-03T12:00:00.000Z",
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "zcode",
+                    label: "ZCode · GLM Coding Plan Lite",
+                    providerInstanceId: ProviderInstanceId.make("zcode"),
+                    windows: [
+                      {
+                        id: "1w",
+                        kind: "weekly" as const,
+                        label: "Weekly",
+                        usedPercent: 24,
+                        resetsAt: "2026-09-04T12:00:00.000Z",
+                        windowDurationMins: 10_080,
+                      },
+                      {
+                        id: "5h",
+                        kind: "session" as const,
+                        label: "5-hour",
+                        usedPercent: 100,
+                        resetsAt: "2026-09-03T13:00:00.000Z",
+                        windowDurationMins: 300,
+                      },
+                    ],
+                  },
+                  {
+                    id: "qwen",
+                    label: "Qwen · Token Plan（需要重新登录 qianwen CLI）",
+                    windows: [],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const pools = collectHttpQuotaPools(presentations, now);
+    expect(pools).toHaveLength(1);
+    const [zcode] = pools;
+    expect(zcode?.label).toBe("ZCode");
+    expect(zcode?.pool.driver).toBe("zcode");
+    expect(zcode?.pool.accounts[0]).toMatchObject({
+      displayName: "ZCode",
+      plan: "GLM Coding Plan Lite",
+      sourceLabel: "ZCode",
+    });
+    expect(zcode?.pool.windows.map((entry) => entry.label)).toEqual(["5-hour", "Weekly"]);
+    expect(zcode?.pool.windows[0]).toMatchObject({
+      remainingPercent: 0,
+      pace: "ahead",
+      paceRemainingPercent: 20,
+    });
+    expect(zcode?.pool.windows[1]).toMatchObject({
+      remainingPercent: 76,
+      pace: "under",
+      paceRemainingPercent: 14,
+    });
+    expect(collectLimitNotices(presentations)).toEqual([
+      "Qwen · Token Plan（需要重新登录 qianwen CLI）",
+    ]);
   });
 });
