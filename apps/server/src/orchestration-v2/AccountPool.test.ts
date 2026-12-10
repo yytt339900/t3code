@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isAccountInCooldown,
   recordAccountCooldown,
+  reserveDelegatedInstance,
   selectBestPooledInstance,
   selectPooledCodexTurnInstance,
 } from "./AccountPool.ts";
@@ -213,6 +214,165 @@ describe("AccountPool", () => {
     });
 
     expect(selected).toBe("claudeAgent");
+  });
+
+  it("counts the runs an account already carries, so a parent's children spread over equal quota", () => {
+    const providers = ["claudeAgent", "claude-team1", "claude-team2"].map((instanceId) =>
+      makeProvider({
+        instanceId,
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 20 })],
+      }),
+    );
+    const select = (inFlight: ReadonlyArray<[string, number]>) =>
+      selectBestPooledInstance({
+        providers,
+        requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+        strategy: "quota_aware",
+        nowMs: NOW_MS,
+        switchMargin: 0,
+        inFlightByInstance: new Map(
+          inFlight.map(([instanceId, runs]) => [ProviderInstanceId.make(instanceId), runs]),
+        ),
+      });
+
+    // The parent's own run sits on "claudeAgent".
+    expect(select([["claudeAgent", 1]])).toBe("claude-team1");
+    expect(
+      select([
+        ["claudeAgent", 1],
+        ["claude-team1", 1],
+      ]),
+    ).toBe("claude-team2");
+    expect(
+      select([
+        ["claudeAgent", 1],
+        ["claude-team1", 1],
+        ["claude-team2", 1],
+      ]),
+    ).toBe("claudeAgent");
+  });
+
+  it("keeps a quota lead worth more than the children it carries", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "claudeAgent",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 10 })],
+      }),
+      makeProvider({
+        instanceId: "claude-team1",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 45 })],
+      }),
+    ];
+    const select = (runsOnLead: number) =>
+      selectBestPooledInstance({
+        providers,
+        requestedInstanceId: ProviderInstanceId.make("claude-team1"),
+        model: "claude-opus-5-5",
+        strategy: "quota_aware",
+        nowMs: NOW_MS,
+        switchMargin: 0,
+        inFlightByInstance: new Map([[ProviderInstanceId.make("claudeAgent"), runsOnLead]]),
+      });
+
+    // Three children leave the lead 5 points ahead; a fourth spends it.
+    expect(select(3)).toBe("claudeAgent");
+    expect(select(4)).toBe("claude-team1");
+  });
+
+  it("spreads children over accounts whose quota is unknown", () => {
+    const providers = ["claudeAgent", "claude-team1", "claude-team2"].map((instanceId) =>
+      makeProvider({ instanceId }),
+    );
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      strategy: "quota_aware",
+      nowMs: NOW_MS,
+      switchMargin: 0,
+      inFlightByInstance: new Map([
+        [ProviderInstanceId.make("claudeAgent"), 2],
+        [ProviderInstanceId.make("claude-team1"), 1],
+      ]),
+    });
+
+    expect(selected).toBe("claude-team2");
+  });
+
+  it("keeps Priority on the requested account however many runs it carries", () => {
+    const providers = ["claudeAgent", "claude-team1"].map((instanceId) =>
+      makeProvider({ instanceId }),
+    );
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      strategy: "priority",
+      nowMs: NOW_MS,
+      inFlightByInstance: new Map([[ProviderInstanceId.make("claudeAgent"), 5]]),
+    });
+
+    expect(selected).toBe("claudeAgent");
+  });
+
+  it("holds a routed child's place until released, so dispatches racing for one parent spread", () => {
+    const lead = ProviderInstanceId.make("claudeAgent");
+    const other = ProviderInstanceId.make("claude-team1");
+    const providers = [lead, other].map((instanceId) =>
+      makeProvider({
+        instanceId,
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 20 })],
+      }),
+    );
+    const pending = new Map<ProviderInstanceId, number>();
+    const route = () =>
+      reserveDelegatedInstance({
+        providers,
+        requestedInstanceId: lead,
+        model: "claude-opus-5-5",
+        strategy: "quota_aware",
+        nowMs: NOW_MS,
+        inFlightByInstance: new Map([[lead, 1]]),
+        pending,
+      });
+
+    const first = route()!;
+    expect(first.instanceId).toBe(other);
+    // No record lists the first child yet; the second dispatch still sees it.
+    expect(route()!.instanceId).toBe(lead);
+    expect(route()!.instanceId).toBe(other);
+    first.release();
+    first.release();
+    expect(route()!.instanceId).toBe(other);
+    expect([...pending]).toEqual([
+      [other, 2],
+      [lead, 1],
+    ]);
+
+    const exhausted = providers.map((provider) => ({
+      ...provider,
+      usageLimits: {
+        ...provider.usageLimits!,
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 100 })],
+      },
+    }));
+    // Nothing to route reserves nothing.
+    const idle = new Map<ProviderInstanceId, number>();
+    expect(
+      reserveDelegatedInstance({
+        providers: exhausted,
+        requestedInstanceId: lead,
+        model: "claude-opus-5-5",
+        strategy: "quota_aware",
+        nowMs: NOW_MS,
+        inFlightByInstance: new Map(),
+        pending: idle,
+      }),
+    ).toBeNull();
+    expect(idle.size).toBe(0);
   });
 
   it("skips exhausted (100%) and cooled-down accounts and fails over to the next healthy account", () => {

@@ -2,6 +2,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
+  NodeId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -23,6 +24,7 @@ import {
   historyCost,
   historyResponseItems,
   selectHistory,
+  historicalHandoffMessage,
   historicalMessage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
@@ -164,6 +166,86 @@ describe("handoff budget", () => {
       }),
     );
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
+  });
+
+  it("hands over the subagents a thread ran within bounds, and leaves other digests without them", () => {
+    const base = {
+      id: TurnItemId.make("item:subagent"),
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "failed" as const,
+      title: "G1: mail fixes",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    const brief = "Fix the mail queue. " + "细".repeat(3000);
+    const cutOff = {
+      ...base,
+      type: "subagent" as const,
+      subagentId: NodeId.make("node:subagent"),
+      origin: "provider_native" as const,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      childThreadId: ThreadId.make("thread:child"),
+      prompt: brief,
+      result: "Error: Agent terminated early due to an API error: You've hit your 5-hour limit",
+    };
+    const entry = historicalHandoffMessage(cutOff);
+
+    assert.isNull(historicalMessage(cutOff));
+    assert.equal(entry?.role, "assistant");
+    assert.equal(entry?.kind, "subagent");
+    assert.equal(entry?.status, "failed");
+    assert.include(
+      entry!.text,
+      "Subagent: G1: mail fixes (the provider's own subagent on claudeAgent; failed).",
+    );
+    assert.include(
+      historicalHandoffMessage({ ...cutOff, title: null })?.text,
+      "Subagent: untitled (the provider's own subagent on claudeAgent; failed).",
+    );
+    assert.include(
+      entry!.text,
+      `Task: ${brief.slice(0, 2000)}\n… (truncated; read this item for the rest)`,
+    );
+    assert.notInclude(entry!.text, brief);
+    assert.include(
+      entry!.text,
+      "Result: Error: Agent terminated early due to an API error: You've hit your 5-hour limit",
+    );
+    assert.include(
+      historicalHandoffMessage({
+        ...cutOff,
+        status: "running",
+        origin: "app_owned",
+        providerInstanceId: ProviderInstanceId.make("claude-team1"),
+        result: null,
+      })?.text,
+      "Subagent: G1: mail fixes (a delegated task on claude-team1; running).",
+    );
+    assert.notInclude(
+      historicalHandoffMessage({ ...cutOff, status: "running", result: null })?.text ?? "",
+      "Result:",
+    );
+    assert.include(
+      historicalHandoffMessage({ ...cutOff, result: "界".repeat(600) })?.text,
+      "Result: " + "界".repeat(500) + "\n… (truncated; read this item for the rest)",
+    );
+    assert.isNull(
+      historicalHandoffMessage({
+        ...base,
+        type: "reasoning",
+        text: "private reasoning",
+        streaming: false,
+      }),
+    );
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {

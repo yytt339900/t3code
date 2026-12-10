@@ -7,8 +7,16 @@ export type AccountPoolStrategy = "quota_aware" | "priority";
 const DEFAULT_ACCOUNT_POOL_SWITCH_MARGIN = 5;
 const UNKNOWN_QUOTA_UTILIZATION = 50;
 const DEFAULT_USAGE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
+/**
+ * A run already on an account spends quota its snapshot has not reported yet. Counting each as
+ * this share of its narrowest window lets a fan-out spread until an account's extra remaining
+ * quota outweighs the runs it already carries.
+ */
+const IN_FLIGHT_RUN_USED_PERCENT = 10;
 
 const sharedAccountCooldowns = new Map<string, number>();
+// Children routed but not yet stored; a parent's records list them once its dispatch commits.
+const pendingDelegatedRoutes = new Map<ProviderInstanceId, number>();
 
 export function recordAccountCooldown(input: {
   readonly instanceId: ProviderInstanceId;
@@ -95,6 +103,15 @@ function scoreProviderQuota(
   };
 }
 
+function withInFlightLoad(score: ProviderQuotaScore, inFlightRuns: number): ProviderQuotaScore {
+  if (inFlightRuns === 0) return score;
+  const load = inFlightRuns * IN_FLIGHT_RUN_USED_PERCENT;
+  return {
+    bottleneckUsedPercent: score.bottleneckUsedPercent + load,
+    averageUsedPercent: score.averageUsedPercent + load,
+  };
+}
+
 export interface SelectBestPooledInstanceInput {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly requestedInstanceId: ProviderInstanceId;
@@ -105,6 +122,8 @@ export interface SelectBestPooledInstanceInput {
   readonly cooldowns?: ReadonlyMap<string, number>;
   readonly switchMargin?: number;
   readonly keepRequested?: boolean;
+  /** Runs each instance already carries, which the reported quota does not reflect yet. */
+  readonly inFlightByInstance?: ReadonlyMap<ProviderInstanceId, number>;
 }
 
 /**
@@ -160,7 +179,10 @@ export function selectBestPooledInstance(
 
   const scored = candidates.map((provider) => ({
     provider,
-    score: scoreProviderQuota(provider, input.model, input.nowMs),
+    score: withInFlightLoad(
+      scoreProviderQuota(provider, input.model, input.nowMs),
+      input.inFlightByInstance?.get(provider.instanceId) ?? 0,
+    ),
   }));
 
   let best = scored[0]!;
@@ -194,4 +216,47 @@ export function selectPooledCodexTurnInstance(
   );
   if (requested?.driver !== "codex") return input.requestedInstanceId;
   return selectBestPooledInstance({ ...input, keepRequested: true }) ?? input.requestedInstanceId;
+}
+
+export interface ReservedDelegatedInstance {
+  readonly instanceId: ProviderInstanceId;
+  /** Frees the child's place once its dispatch has stored it or given up. */
+  readonly release: () => void;
+}
+
+/**
+ * Routes a child that named no account, and counts it on that account until `release`, so
+ * dispatches racing for one parent still see each other's children. Returns null when the pool
+ * has no account to offer.
+ */
+export function reserveDelegatedInstance(
+  input: SelectBestPooledInstanceInput & {
+    readonly inFlightByInstance: ReadonlyMap<ProviderInstanceId, number>;
+    readonly pending?: Map<ProviderInstanceId, number>;
+  },
+): ReservedDelegatedInstance | null {
+  const { pending = pendingDelegatedRoutes, inFlightByInstance, ...selection } = input;
+  const withPending = new Map(inFlightByInstance);
+  for (const [instanceId, count] of pending) {
+    withPending.set(instanceId, (withPending.get(instanceId) ?? 0) + count);
+  }
+  // A new child keeps no session to preserve, so it takes the best account without hysteresis.
+  const instanceId = selectBestPooledInstance({
+    ...selection,
+    inFlightByInstance: withPending,
+    switchMargin: 0,
+  });
+  if (instanceId === null) return null;
+  pending.set(instanceId, (pending.get(instanceId) ?? 0) + 1);
+  let released = false;
+  return {
+    instanceId,
+    release: () => {
+      if (released) return;
+      released = true;
+      const count = (pending.get(instanceId) ?? 1) - 1;
+      if (count > 0) pending.set(instanceId, count);
+      else pending.delete(instanceId);
+    },
+  };
 }

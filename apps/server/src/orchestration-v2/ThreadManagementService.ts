@@ -30,6 +30,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
@@ -50,7 +51,7 @@ import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { selectBestPooledInstance } from "./AccountPool.ts";
+import { reserveDelegatedInstance, selectBestPooledInstance } from "./AccountPool.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -421,6 +422,17 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
+export interface ThreadManagementDispatchOptions {
+  /** A delegated task that names no account balances its parent's fan-out over the pool. */
+  readonly inheritedTarget?: boolean;
+}
+
+interface AccountPoolRoutedCommand {
+  readonly command: OrchestrationV2ServerCommand;
+  /** Frees the place a routed child holds while dispatches for its parent are still choosing. */
+  readonly release: () => void;
+}
+
 export interface ThreadManagementServiceShape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -433,6 +445,7 @@ export interface ThreadManagementServiceShape {
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
+    options?: ThreadManagementDispatchOptions,
   ) => Effect.Effect<
     Orchestrator.OrchestratorV2DispatchResult,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -628,6 +641,19 @@ function latestSteerableRun(
         ),
     )
     .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+}
+
+// A child's load is its parent's own run plus the parent's other children still at work.
+function delegatedInFlight(
+  subagents: ReadonlyArray<OrchestrationV2Subagent>,
+  parentInstanceId: ProviderInstanceId,
+): Map<ProviderInstanceId, number> {
+  const inFlight = new Map<ProviderInstanceId, number>([[parentInstanceId, 1]]);
+  for (const task of subagents) {
+    if (task.origin !== "app_owned" || !isOrchestrationV2WorkActive(task.status)) continue;
+    inFlight.set(task.providerInstanceId, (inFlight.get(task.providerInstanceId) ?? 0) + 1);
+  }
+  return inFlight;
 }
 
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
@@ -843,29 +869,38 @@ const make = Effect.gen(function* () {
 
   const applyAccountPoolSelection = (
     command: OrchestrationV2ServerCommand,
-  ): Effect.Effect<OrchestrationV2ServerCommand> => {
+    options: ThreadManagementDispatchOptions | undefined,
+  ): Effect.Effect<AccountPoolRoutedCommand> => {
+    const unrouted: AccountPoolRoutedCommand = { command, release: () => undefined };
     if (Option.isNone(providerRegistry)) {
-      return Effect.succeed(command);
+      return Effect.succeed(unrouted);
     }
     if (command.type !== "thread.create" && command.type !== "delegated_task.request") {
-      return Effect.succeed(command);
+      return Effect.succeed(unrouted);
     }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
-      return Effect.succeed(command);
+      return Effect.succeed(unrouted);
     }
     const registry = providerRegistry.value;
     return Effect.gen(function* () {
       const current = yield* serverSettings.getSettings.pipe(Effect.orDie);
       if (!current.accountPoolEnabled) {
-        return command;
+        return unrouted;
       }
+      const balancesFanOut =
+        command.type === "delegated_task.request" && options?.inheritedTarget === true;
+      const parent =
+        command.type === "delegated_task.request"
+          ? yield* orchestrator
+              .getThreadRecords(
+                command.parentThreadId,
+                balancesFanOut ? ["subagents"] : [],
+                balancesFanOut ? { omitSettledSubagents: true } : undefined,
+              )
+              .pipe(Effect.orElseSucceed(() => null))
+          : null;
       const projectId =
-        command.type === "thread.create"
-          ? command.projectId
-          : yield* orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
-              Effect.map((parent) => parent.thread.projectId),
-              Effect.orElseSucceed(() => null),
-            );
+        command.type === "thread.create" ? command.projectId : (parent?.thread.projectId ?? null);
       const allProviders = yield* registry.getProviders.pipe(Effect.orElseSucceed(() => []));
       const enabledProviders = allProviders.filter((provider) =>
         resolveProjectProviderInstanceEnabled(current, projectId, provider.instanceId),
@@ -887,52 +922,75 @@ const make = Effect.gen(function* () {
         );
         if (pinnedProvider !== undefined) {
           if (pinnedInstanceId === command.modelSelection.instanceId) {
-            return command;
+            return unrouted;
           }
           return {
-            ...command,
-            modelSelection: {
-              ...command.modelSelection,
-              instanceId: pinnedInstanceId,
+            command: {
+              ...command,
+              modelSelection: {
+                ...command.modelSelection,
+                instanceId: pinnedInstanceId,
+              },
             },
+            release: () => undefined,
           };
         }
       }
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      const selectedInstanceId = selectBestPooledInstance({
+      const requestedInstanceId = command.modelSelection.instanceId;
+      const logRouted = (toInstanceId: ProviderInstanceId) =>
+        Effect.logInfo("orchestration-v2.account-pool.routed", {
+          commandType: command.type,
+          fromInstanceId: requestedInstanceId,
+          toInstanceId,
+          model: command.modelSelection.model,
+          strategy: current.accountPoolStrategy,
+        });
+      const routed = (instanceId: ProviderInstanceId): AccountPoolRoutedCommand => ({
+        command: {
+          ...command,
+          modelSelection: { ...command.modelSelection, instanceId },
+        },
+        release: () => undefined,
+      });
+      const selection = {
         providers: enabledProviders,
-        requestedInstanceId: command.modelSelection.instanceId,
+        requestedInstanceId,
         model: command.modelSelection.model,
         strategy: current.accountPoolStrategy,
         nowMs,
-      });
-      if (selectedInstanceId === null || selectedInstanceId === command.modelSelection.instanceId) {
-        return command;
+      };
+      if (balancesFanOut) {
+        const reserved = reserveDelegatedInstance({
+          ...selection,
+          inFlightByInstance: delegatedInFlight(parent?.subagents ?? [], requestedInstanceId),
+        });
+        if (reserved === null || reserved.instanceId === requestedInstanceId) {
+          reserved?.release();
+          return unrouted;
+        }
+        // The log yields, and a dispatch interrupted there never reaches its release.
+        yield* logRouted(reserved.instanceId).pipe(
+          Effect.onInterrupt(() => Effect.sync(reserved.release)),
+        );
+        return { ...routed(reserved.instanceId), release: reserved.release };
       }
-      yield* Effect.logInfo("orchestration-v2.account-pool.routed", {
-        commandType: command.type,
-        fromInstanceId: command.modelSelection.instanceId,
-        toInstanceId: selectedInstanceId,
-        model: command.modelSelection.model,
-        strategy: current.accountPoolStrategy,
-      });
-      const routedSelection: ModelSelection = {
-        ...command.modelSelection,
-        instanceId: selectedInstanceId,
-      };
-      return {
-        ...command,
-        modelSelection: routedSelection,
-      };
+      const selectedInstanceId = selectBestPooledInstance(selection);
+      if (selectedInstanceId === null || selectedInstanceId === requestedInstanceId) {
+        return unrouted;
+      }
+      yield* logRouted(selectedInstanceId);
+      return routed(selectedInstanceId);
     });
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
-    applyAccountPoolSelection(command).pipe(
-      Effect.flatMap((effectiveCommand) =>
-        ensureCommandTranscripts(effectiveCommand).pipe(
-          Effect.andThen(assertDispatchTargetEnabled(effectiveCommand)),
-          Effect.andThen(orchestrator.dispatch(effectiveCommand)),
+  const dispatch: ThreadManagementServiceShape["dispatch"] = (command, options) =>
+    applyAccountPoolSelection(command, options).pipe(
+      Effect.flatMap((routed) =>
+        ensureCommandTranscripts(routed.command).pipe(
+          Effect.andThen(assertDispatchTargetEnabled(routed.command)),
+          Effect.andThen(orchestrator.dispatch(routed.command)),
+          Effect.ensuring(Effect.sync(() => routed.release())),
         ),
       ),
     );

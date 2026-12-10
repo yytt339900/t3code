@@ -176,6 +176,42 @@ export function historicalMessage(
   };
 }
 
+// What a subagent was asked is what its successor needs to redo the work. A finished answer was
+// already read by the assistant of its time, so its head and the item ID that finds the rest do.
+const SUBAGENT_TASK_CHARS = 2_000;
+const SUBAGENT_RESULT_CHARS = 500;
+
+const excerpt = (text: string, maxChars: number) =>
+  text.length <= maxChars
+    ? text
+    : `${text.slice(0, maxChars)}\n… (truncated; read this item for the rest)`;
+
+/**
+ * A provider handoff also hands over the subagents a thread ran. Their tool state is never
+ * replayed, so without an entry the next account cannot know what was delegated, nor that a
+ * usage limit ended a subagent's work unfinished.
+ */
+export function historicalHandoffMessage(
+  item: OrchestrationV2TurnItem,
+): OrchestrationV2HistoricalMessage | null {
+  const message = historicalMessage(item);
+  if (message !== null || item.type !== "subagent") return message;
+  return {
+    role: "assistant",
+    text: [
+      `Subagent: ${item.title ?? "untitled"} (${item.origin === "provider_native" ? "the provider's own subagent" : "a delegated task"} on ${item.providerInstanceId}; ${item.status}).`,
+      `Task: ${excerpt(item.prompt, SUBAGENT_TASK_CHARS)}`,
+      ...(item.result === null ? [] : [`Result: ${excerpt(item.result, SUBAGENT_RESULT_CHARS)}`]),
+    ].join("\n"),
+    threadId: item.threadId,
+    runId: item.runId,
+    itemId: item.id,
+    providerThreadId: item.providerThreadId,
+    status: item.status,
+    kind: "subagent",
+  };
+}
+
 function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
   return `[Historical ${message.role}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
 }

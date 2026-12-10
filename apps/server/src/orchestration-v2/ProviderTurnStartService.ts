@@ -66,7 +66,7 @@ import {
   attachmentTokenAllowance,
   estimateTextTokens,
   contextUsageForHandoff,
-  historicalMessage,
+  historicalHandoffMessage,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
@@ -1536,7 +1536,7 @@ export const layer: Layer.Layer<
                       !legacyRecoveredRunIds.has(item.runId)));
                 if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
                   return sum;
-                const historical = historicalMessage(item);
+                const historical = historicalHandoffMessage(item);
                 const nativeAttachments =
                   item.type === "user_message" && acceptedNatively
                     ? attachmentTokenAllowance(item.attachments)
@@ -1601,7 +1601,7 @@ export const layer: Layer.Layer<
                   ...missedRunIds,
                 ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
           const missedItems = missedHistory.filter(
-            (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
+            (item) => !coveredItemIds.has(item.id) && historicalHandoffMessage(item) !== null,
           );
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
