@@ -975,7 +975,10 @@ const make = Effect.gen(function* () {
         );
         return { ...routed(reserved.instanceId), release: reserved.release };
       }
-      const selectedInstanceId = selectBestPooledInstance(selection);
+      const selectedInstanceId = selectBestPooledInstance({
+        ...selection,
+        ...(command.type === "thread.create" ? { switchMargin: 0 } : {}),
+      });
       if (selectedInstanceId === null || selectedInstanceId === requestedInstanceId) {
         return unrouted;
       }

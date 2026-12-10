@@ -236,7 +236,7 @@ const quotaSwitchFixture = (input: {
           Layer.mock(ServerSettings.ServerSettingsService)({
             getSettings: Effect.succeed({
               accountPoolEnabled: input.poolEnabled ?? true,
-              accountPoolStrategy: "quota_aware",
+              accountPoolStrategy: "balanced",
               autoResumeLimitedThreads: false,
               snoozeLimitedThreads: false,
               providerInstances: {

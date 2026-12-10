@@ -675,6 +675,21 @@ describe("serverSettings helpers", () => {
     expect(cleared.accountPoolPinnedInstances).toEqual({ claudeAgent: claude });
   });
 
+  it("maps legacy accountPoolStrategy values to balanced and drain_first", () => {
+    expect(decodeServerSettingsPatch({ accountPoolStrategy: "quota_aware" })).toEqual({
+      accountPoolStrategy: "balanced",
+    });
+    expect(decodeServerSettingsPatch({ accountPoolStrategy: "priority" })).toEqual({
+      accountPoolStrategy: "drain_first",
+    });
+    expect(decodeServerSettingsPatch({ accountPoolStrategy: "balanced" })).toEqual({
+      accountPoolStrategy: "balanced",
+    });
+    expect(decodeServerSettingsPatch({ accountPoolStrategy: "drain_first" })).toEqual({
+      accountPoolStrategy: "drain_first",
+    });
+  });
+
   it("upserts and removes usageLimitSources per entry so concurrent edits cannot clobber", () => {
     const hubA = UsageLimitSourceId.make("cliproxy-a");
     const hubB = UsageLimitSourceId.make("cliproxy-b");

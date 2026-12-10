@@ -1,12 +1,31 @@
-import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { AccountPoolStrategy, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
 
 import { applicableUsageWindows, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
-export type AccountPoolStrategy = "quota_aware" | "priority";
+export type { AccountPoolStrategy };
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 
 const DEFAULT_ACCOUNT_POOL_SWITCH_MARGIN = 5;
-const UNKNOWN_QUOTA_UTILIZATION = 50;
-const DEFAULT_USAGE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
+const UNKNOWN_QUOTA_REMAINING = 50;
+const DEFAULT_USAGE_LIMIT_COOLDOWN_MS = 15 * MINUTE_MS;
+const MIN_TIME_REMAINING_RATIO = 0.05;
+const IMMINENT_RESET_WINDOW_MS = 2 * HOUR_MS;
+
+// Balanced mode preserves prompt cache until the active account either approaches exhaustion
+// or lags far enough behind the pool's best account to warrant a context handoff.
+const BALANCED_PREEMPTIVE_REMAINING_FLOOR = 20;
+const BALANCED_PREEMPTIVE_MIN_GAIN = 15;
+const BALANCED_REBALANCE_GAP = 35;
+
+// Drain-first mode keeps prompt cache until the active account hits the low-water floor,
+// then preemptively switches before a 429 rate-limit failure.
+const DRAIN_LOW_WATER_REMAINING = 5;
+// Parallel subagent fan-out overflows to peer accounts once projected remaining drops to or below this buffer.
+const DRAIN_SUBAGENT_OVERFLOW_FLOOR = 15;
+
 /**
  * A run already on an account spends quota its snapshot has not reported yet. Counting each as
  * this share of its narrowest window lets a fan-out spread until an account's extra remaining
@@ -71,79 +90,167 @@ export function codexCreditStatus(provider: ServerProvider, nowMs: number, model
   return "subscription";
 }
 
-interface ProviderQuotaScore {
-  readonly bottleneckUsedPercent: number;
-  readonly averageUsedPercent: number;
+function fallbackWindowDurationMs(kind: "session" | "weekly" | "monthly" | "other"): number | null {
+  switch (kind) {
+    case "session":
+      return 5 * HOUR_MS;
+    case "weekly":
+      return 7 * DAY_MS;
+    case "monthly":
+      return 30 * DAY_MS;
+    default:
+      return null;
+  }
 }
 
-function scoreProviderQuota(
+interface AnalyzedCandidate {
+  readonly provider: ServerProvider;
+  readonly index: number;
+  readonly bottleneckRemaining: number;
+  readonly projectedRemaining: number;
+  readonly minHeadroom: number;
+  readonly avgHeadroom: number;
+  readonly activated: boolean;
+  readonly soonestResetMs: number;
+  readonly imminentResetMs: number;
+  readonly imminentResetRemaining: number;
+}
+
+function analyzeCandidate(
   provider: ServerProvider,
+  index: number,
   model: string,
   nowMs: number,
-): ProviderQuotaScore {
+  inFlightRuns: number,
+): AnalyzedCandidate {
   const windows = provider.usageLimits?.unavailable
     ? []
     : applicableUsageWindows(provider, nowMs, model);
+  const load = inFlightRuns * IN_FLIGHT_RUN_USED_PERCENT;
   if (windows.length === 0) {
+    const projected = UNKNOWN_QUOTA_REMAINING - load;
     return {
-      bottleneckUsedPercent: UNKNOWN_QUOTA_UTILIZATION,
-      averageUsedPercent: UNKNOWN_QUOTA_UTILIZATION,
+      provider,
+      index,
+      bottleneckRemaining: UNKNOWN_QUOTA_REMAINING,
+      projectedRemaining: projected,
+      minHeadroom: projected,
+      avgHeadroom: projected,
+      activated: false,
+      soonestResetMs: Number.POSITIVE_INFINITY,
+      imminentResetMs: Number.POSITIVE_INFINITY,
+      imminentResetRemaining: 0,
     };
   }
-  let maxUsed = 0;
-  let sumUsed = 0;
+
+  let bottleneckRemaining = 100;
+  let projectedRemaining = Number.POSITIVE_INFINITY;
+  let minHeadroom = Number.POSITIVE_INFINITY;
+  let sumHeadroom = 0;
+  let activated = false;
+  let soonestResetMs = Number.POSITIVE_INFINITY;
+  let imminentResetMs = Number.POSITIVE_INFINITY;
+  let imminentResetRemaining = 0;
+
   for (const window of windows) {
-    if (window.usedPercent > maxUsed) {
-      maxUsed = window.usedPercent;
+    const remaining = Math.max(0, Math.min(100, 100 - window.usedPercent));
+    const effectiveRemaining = remaining - load;
+    const resetMs = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+    const hasFutureReset = Number.isFinite(resetMs) && resetMs > nowMs;
+    const durationMs =
+      window.windowDurationMins !== undefined && window.windowDurationMins > 0
+        ? window.windowDurationMins * MINUTE_MS
+        : hasFutureReset
+          ? fallbackWindowDurationMs(window.kind)
+          : null;
+    const timeLeftRatio =
+      hasFutureReset && durationMs !== null && durationMs > 0
+        ? Math.max(MIN_TIME_REMAINING_RATIO, Math.min(1, (resetMs - nowMs) / durationMs))
+        : 1;
+    const headroom = effectiveRemaining / timeLeftRatio;
+
+    if (remaining < bottleneckRemaining) bottleneckRemaining = remaining;
+    if (effectiveRemaining < projectedRemaining) projectedRemaining = effectiveRemaining;
+    if (headroom < minHeadroom) minHeadroom = headroom;
+    sumHeadroom += headroom;
+
+    if (window.usedPercent > 0 || (window.kind === "session" && hasFutureReset)) {
+      activated = true;
     }
-    sumUsed += window.usedPercent;
+    if (hasFutureReset && remaining > 0) {
+      if (resetMs < soonestResetMs) soonestResetMs = resetMs;
+      if (resetMs - nowMs <= IMMINENT_RESET_WINDOW_MS && remaining > DRAIN_LOW_WATER_REMAINING) {
+        if (resetMs < imminentResetMs) imminentResetMs = resetMs;
+        if (remaining > imminentResetRemaining) imminentResetRemaining = remaining;
+      }
+    }
   }
+
   return {
-    bottleneckUsedPercent: maxUsed,
-    averageUsedPercent: sumUsed / windows.length,
+    provider,
+    index,
+    bottleneckRemaining,
+    projectedRemaining,
+    minHeadroom,
+    avgHeadroom: sumHeadroom / windows.length,
+    activated,
+    soonestResetMs,
+    imminentResetMs,
+    imminentResetRemaining,
   };
 }
 
-function withInFlightLoad(score: ProviderQuotaScore, inFlightRuns: number): ProviderQuotaScore {
-  if (inFlightRuns === 0) return score;
-  const load = inFlightRuns * IN_FLIGHT_RUN_USED_PERCENT;
-  return {
-    bottleneckUsedPercent: score.bottleneckUsedPercent + load,
-    averageUsedPercent: score.averageUsedPercent + load,
-  };
+function compareBalanced(left: AnalyzedCandidate, right: AnalyzedCandidate): number {
+  return (
+    right.minHeadroom - left.minHeadroom ||
+    right.avgHeadroom - left.avgHeadroom ||
+    right.projectedRemaining - left.projectedRemaining ||
+    left.index - right.index
+  );
 }
 
-export interface SelectBestPooledInstanceInput {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly requestedInstanceId: ProviderInstanceId;
-  readonly model: string;
-  readonly strategy: AccountPoolStrategy;
-  readonly nowMs: number;
-  readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId>;
-  readonly cooldowns?: ReadonlyMap<string, number>;
-  readonly switchMargin?: number;
-  readonly keepRequested?: boolean;
-  /** Runs each instance already carries, which the reported quota does not reflect yet. */
-  readonly inFlightByInstance?: ReadonlyMap<ProviderInstanceId, number>;
+function compareDrainFirst(left: AnalyzedCandidate, right: AnalyzedCandidate): number {
+  const leftAbove = left.bottleneckRemaining > DRAIN_LOW_WATER_REMAINING ? 0 : 1;
+  const rightAbove = right.bottleneckRemaining > DRAIN_LOW_WATER_REMAINING ? 0 : 1;
+  if (leftAbove !== rightAbove) return leftAbove - rightAbove;
+
+  const leftActive = left.activated ? 0 : 1;
+  const rightActive = right.activated ? 0 : 1;
+  if (leftActive !== rightActive) return leftActive - rightActive;
+
+  if (left.activated) {
+    const leftImminent = Number.isFinite(left.imminentResetMs) ? 0 : 1;
+    const rightImminent = Number.isFinite(right.imminentResetMs) ? 0 : 1;
+    if (leftImminent !== rightImminent) return leftImminent - rightImminent;
+    if (leftImminent === 0 && left.imminentResetMs !== right.imminentResetMs) {
+      return left.imminentResetMs - right.imminentResetMs;
+    }
+    if (left.bottleneckRemaining !== right.bottleneckRemaining) {
+      return left.bottleneckRemaining - right.bottleneckRemaining;
+    }
+  }
+
+  if (left.soonestResetMs !== right.soonestResetMs) {
+    return left.soonestResetMs - right.soonestResetMs;
+  }
+  return left.index - right.index;
 }
 
-/**
- * Selects the optimal same-driver provider instance for a model from the account pool.
- * Codex candidates with usable credit are considered after subscription quota.
- */
-export function selectBestPooledInstance(
-  input: SelectBestPooledInstanceInput,
-): ProviderInstanceId | null {
+function collectEligibleCandidates(
+  input: Pick<
+    SelectBestPooledInstanceInput,
+    "providers" | "requestedInstanceId" | "model" | "nowMs" | "excludeInstanceIds" | "cooldowns"
+  >,
+): ReadonlyArray<ServerProvider> {
   const requested = input.providers.find(
     (provider) => provider.instanceId === input.requestedInstanceId,
   );
   if (requested === undefined) {
-    return null;
+    return [];
   }
 
   const excluded = new Set<string>(input.excludeInstanceIds ?? []);
   const cooldowns = input.cooldowns ?? sharedAccountCooldowns;
-  const switchMargin = input.switchMargin ?? DEFAULT_ACCOUNT_POOL_SWITCH_MARGIN;
 
   const subscriptions: ServerProvider[] = [];
   const credits: ServerProvider[] = [];
@@ -166,57 +273,142 @@ export function selectBestPooledInstance(
       subscriptions.push(provider);
     }
   }
-  const candidates = subscriptions.length > 0 ? subscriptions : credits;
+  return subscriptions.length > 0 ? subscriptions : credits;
+}
 
+function pickBestCandidate(
+  scored: ReadonlyArray<AnalyzedCandidate>,
+  strategy: AccountPoolStrategy,
+  hasInFlightMap: boolean,
+): AnalyzedCandidate {
+  if (strategy === "drain_first") {
+    if (hasInFlightMap) {
+      const comfortable = scored.filter(
+        (candidate) => candidate.projectedRemaining > DRAIN_SUBAGENT_OVERFLOW_FLOOR,
+      );
+      if (comfortable.length > 0) {
+        return [...comfortable].sort(compareDrainFirst)[0]!;
+      }
+      // Every candidate is heavily loaded during a fan-out: spread by projected headroom.
+      return [...scored].sort(
+        (left, right) =>
+          right.projectedRemaining - left.projectedRemaining || compareBalanced(left, right),
+      )[0]!;
+    }
+    return [...scored].sort(compareDrainFirst)[0]!;
+  }
+  return [...scored].sort(compareBalanced)[0]!;
+}
+
+export interface SelectBestPooledInstanceInput {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly requestedInstanceId: ProviderInstanceId;
+  readonly model: string;
+  readonly strategy: AccountPoolStrategy;
+  readonly nowMs: number;
+  readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId>;
+  readonly cooldowns?: ReadonlyMap<string, number>;
+  readonly switchMargin?: number;
+  /** Runs each instance already carries, which the reported quota does not reflect yet. */
+  readonly inFlightByInstance?: ReadonlyMap<ProviderInstanceId, number>;
+}
+
+/**
+ * Selects the optimal same-driver provider instance for a new thread, subagent, or failover.
+ * Codex candidates with usable credit are considered after subscription quota.
+ */
+export function selectBestPooledInstance(
+  input: SelectBestPooledInstanceInput,
+): ProviderInstanceId | null {
+  const candidates = collectEligibleCandidates(input);
   if (candidates.length === 0) {
     return null;
   }
 
-  const requestedCandidate = candidates.find(
-    (provider) => provider.instanceId === input.requestedInstanceId,
-  );
-  if (input.strategy === "priority") return (requestedCandidate ?? candidates[0]!).instanceId;
-  if (input.keepRequested && requestedCandidate) return requestedCandidate.instanceId;
-
-  const scored = candidates.map((provider) => ({
-    provider,
-    score: withInFlightLoad(
-      scoreProviderQuota(provider, input.model, input.nowMs),
+  const switchMargin = input.switchMargin ?? DEFAULT_ACCOUNT_POOL_SWITCH_MARGIN;
+  const scored = candidates.map((provider, index) =>
+    analyzeCandidate(
+      provider,
+      index,
+      input.model,
+      input.nowMs,
       input.inFlightByInstance?.get(provider.instanceId) ?? 0,
     ),
-  }));
+  );
 
-  let best = scored[0]!;
-  for (let i = 1; i < scored.length; i += 1) {
-    const candidate = scored[i]!;
+  const best = pickBestCandidate(scored, input.strategy, input.inFlightByInstance !== undefined);
+  if (input.strategy === "balanced" && switchMargin > 0) {
+    const requestedScore = scored.find(
+      (entry) => entry.provider.instanceId === input.requestedInstanceId,
+    );
     if (
-      candidate.score.bottleneckUsedPercent < best.score.bottleneckUsedPercent ||
-      (candidate.score.bottleneckUsedPercent === best.score.bottleneckUsedPercent &&
-        candidate.score.averageUsedPercent < best.score.averageUsedPercent)
+      requestedScore !== undefined &&
+      best.minHeadroom - requestedScore.minHeadroom <= switchMargin
     ) {
-      best = candidate;
+      return input.requestedInstanceId;
     }
-  }
-
-  const requestedScore = scored.find((entry) => entry.provider === requestedCandidate)?.score;
-  if (
-    requestedScore !== undefined &&
-    requestedScore.bottleneckUsedPercent - best.score.bottleneckUsedPercent <= switchMargin
-  ) {
-    return input.requestedInstanceId;
   }
 
   return best.provider.instanceId;
 }
 
-export function selectPooledCodexTurnInstance(
-  input: SelectBestPooledInstanceInput,
-): ProviderInstanceId {
-  const requested = input.providers.find(
-    (provider) => provider.instanceId === input.requestedInstanceId,
+/**
+ * Turn-boundary routing for an existing thread across all multi-account drivers.
+ * Preserves prompt cache on the current account unless it becomes ineligible or hits the active
+ * strategy's rebalance / low-water threshold.
+ */
+export function selectPooledTurnInstance(input: SelectBestPooledInstanceInput): ProviderInstanceId {
+  const candidates = collectEligibleCandidates(input);
+  if (candidates.length === 0) {
+    return input.requestedInstanceId;
+  }
+
+  const scored = candidates.map((provider, index) =>
+    analyzeCandidate(
+      provider,
+      index,
+      input.model,
+      input.nowMs,
+      input.inFlightByInstance?.get(provider.instanceId) ?? 0,
+    ),
   );
-  if (requested?.driver !== "codex") return input.requestedInstanceId;
-  return selectBestPooledInstance({ ...input, keepRequested: true }) ?? input.requestedInstanceId;
+  const requested = scored.find((entry) => entry.provider.instanceId === input.requestedInstanceId);
+  if (requested === undefined) {
+    return pickBestCandidate(scored, input.strategy, false).provider.instanceId;
+  }
+
+  if (input.strategy === "drain_first") {
+    if (requested.bottleneckRemaining > DRAIN_LOW_WATER_REMAINING) {
+      return input.requestedInstanceId;
+    }
+    const healthierPeers = scored.filter(
+      (candidate) =>
+        candidate.provider.instanceId !== input.requestedInstanceId &&
+        candidate.bottleneckRemaining > DRAIN_LOW_WATER_REMAINING,
+    );
+    if (healthierPeers.length === 0) {
+      return input.requestedInstanceId;
+    }
+    return [...healthierPeers].sort(compareDrainFirst)[0]!.provider.instanceId;
+  }
+
+  const best = [...scored].sort(compareBalanced)[0]!;
+  if (best.provider.instanceId === input.requestedInstanceId) {
+    return input.requestedInstanceId;
+  }
+  const remainingGap = best.bottleneckRemaining - requested.bottleneckRemaining;
+  const lowQuotaSwitch =
+    requested.bottleneckRemaining < BALANCED_PREEMPTIVE_REMAINING_FLOOR &&
+    remainingGap >= BALANCED_PREEMPTIVE_MIN_GAIN;
+  const rebalanceSwitch = remainingGap >= BALANCED_REBALANCE_GAP;
+  const expiringQuotaSwitch =
+    Number.isFinite(best.imminentResetMs) &&
+    best.imminentResetRemaining >= BALANCED_REBALANCE_GAP &&
+    !Number.isFinite(requested.imminentResetMs);
+
+  return lowQuotaSwitch || rebalanceSwitch || expiringQuotaSwitch
+    ? best.provider.instanceId
+    : input.requestedInstanceId;
 }
 
 export interface ReservedDelegatedInstance {

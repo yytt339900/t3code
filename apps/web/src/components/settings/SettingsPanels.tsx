@@ -2098,13 +2098,13 @@ export function ThreadsSettingsPanel() {
           <SettingsRow
             serverScoped
             {...setting("account-pool-strategy")}
-            description={gt`Quota-aware chooses the account with the most remaining quota; Priority keeps your selected account until it hits a limit.`}
+            description={gt`Balanced spreads load across accounts by remaining quota and reset time, rebalancing long threads when an account falls behind. Drain first uses up the lowest-remaining or soonest-resetting account before switching.`}
             settingKeys={["accountPoolStrategy"]}
             control={
               <Select
                 value={settings.accountPoolStrategy}
                 onValueChange={(value) => {
-                  if (value === "quota_aware" || value === "priority") {
+                  if (value === "balanced" || value === "drain_first") {
                     updateSettings({ accountPoolStrategy: value });
                   }
                 }}
@@ -2115,15 +2115,17 @@ export function ThreadsSettingsPanel() {
                   aria-label={gt`Account pool strategy`}
                 >
                   <SelectValue>
-                    {settings.accountPoolStrategy === "priority" ? gt`Priority` : gt`Quota-aware`}
+                    {settings.accountPoolStrategy === "drain_first"
+                      ? gt`Drain first`
+                      : gt({ context: "account pool strategy" })`Balanced`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem hideIndicator value="quota_aware">
-                    {gt`Quota-aware`}
+                  <SelectItem hideIndicator value="balanced">
+                    {gt({ context: "account pool strategy" })`Balanced`}
                   </SelectItem>
-                  <SelectItem hideIndicator value="priority">
-                    {gt`Priority`}
+                  <SelectItem hideIndicator value="drain_first">
+                    {gt`Drain first`}
                   </SelectItem>
                 </SelectPopup>
               </Select>

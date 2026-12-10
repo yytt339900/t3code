@@ -15,7 +15,7 @@ import {
   recordAccountCooldown,
   reserveDelegatedInstance,
   selectBestPooledInstance,
-  selectPooledCodexTurnInstance,
+  selectPooledTurnInstance,
 } from "./AccountPool.ts";
 import { limitFailoverCommand } from "./UsageLimitRecoveryWorker.ts";
 
@@ -68,6 +68,7 @@ function makeWindow(input: {
   kind: ServerProviderUsageWindow["kind"];
   usedPercent: number;
   resetsAt?: string;
+  windowDurationMins?: number;
   modelIds?: ReadonlyArray<string>;
 }): ServerProviderUsageWindow {
   return {
@@ -76,12 +77,15 @@ function makeWindow(input: {
     label: input.id,
     usedPercent: input.usedPercent,
     ...(input.resetsAt === undefined ? {} : { resetsAt: IsoDateTime.make(input.resetsAt) }),
+    ...(input.windowDurationMins === undefined
+      ? {}
+      : { windowDurationMins: input.windowDurationMins }),
     ...(input.modelIds === undefined ? {} : { modelIds: input.modelIds }),
   };
 }
 
 describe("AccountPool", () => {
-  it.each(["quota_aware", "priority"] as const)(
+  it.each(["balanced", "drain_first"] as const)(
     "uses Codex credits only after the pool's subscription quota (%s)",
     (strategy) => {
       const model = "gpt-6.2-sol";
@@ -108,22 +112,22 @@ describe("AccountPool", () => {
         nowMs: NOW_MS,
       };
       expect(selectBestPooledInstance(input)).toBe(backup.instanceId);
-      expect(selectPooledCodexTurnInstance(input)).toBe(backup.instanceId);
+      expect(selectPooledTurnInstance(input)).toBe(backup.instanceId);
       expect(
-        selectPooledCodexTurnInstance({ ...input, providers: [codex("codex", 40, true), backup] }),
+        selectPooledTurnInstance({ ...input, providers: [codex("codex", 40, true), backup] }),
       ).toBe(main.instanceId);
-      expect(selectPooledCodexTurnInstance({ ...input, providers: [main, exhausted] })).toBe(
+      expect(selectPooledTurnInstance({ ...input, providers: [main, exhausted] })).toBe(
         main.instanceId,
       );
       expect(
-        selectPooledCodexTurnInstance({
+        selectPooledTurnInstance({
           ...input,
           providers: [main, exhausted],
           requestedInstanceId: exhausted.instanceId,
         }),
       ).toBe(main.instanceId);
       expect(
-        selectPooledCodexTurnInstance({
+        selectPooledTurnInstance({
           ...input,
           providers: [main, exhausted],
           requestedInstanceId: exhausted.instanceId,
@@ -133,7 +137,7 @@ describe("AccountPool", () => {
     },
   );
 
-  it("picks the same-driver instance with the lowest bottleneck utilization in quota_aware mode", () => {
+  it("picks the same-driver instance with the lowest bottleneck utilization in balanced mode", () => {
     const providers = [
       makeProvider({
         instanceId: "claudeAgent",
@@ -162,12 +166,52 @@ describe("AccountPool", () => {
       providers,
       requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-opus-5-5",
-      strategy: "quota_aware",
+      strategy: "balanced",
       nowMs: NOW_MS,
     });
 
-    // claude-team1 bottleneck is 30%, claude-team2 bottleneck is 60%, claudeAgent is 80%.
+    // claude-team1 bottleneck is 70% remaining, claude-team2 is 40%, claudeAgent is 20%.
     expect(selected).toBe("claude-team1");
+  });
+
+  it("prefers expiring quota over slightly higher long-lived quota in balanced mode", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "claude-expiring",
+        windows: [
+          makeWindow({
+            id: "weekly",
+            kind: "weekly",
+            usedPercent: 60,
+            resetsAt: "2026-12-01T14:00:00.000Z", // 2 hours left
+            windowDurationMins: 10_080,
+          }),
+        ],
+      }),
+      makeProvider({
+        instanceId: "claude-fresh",
+        windows: [
+          makeWindow({
+            id: "weekly",
+            kind: "weekly",
+            usedPercent: 50,
+            resetsAt: "2026-12-07T12:00:00.000Z", // 6 days left
+            windowDurationMins: 10_080,
+          }),
+        ],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claude-fresh"),
+      model: "claude-opus-5-5",
+      strategy: "balanced",
+      nowMs: NOW_MS,
+      switchMargin: 0,
+    });
+
+    expect(selected).toBe("claude-expiring");
   });
 
   it("scores Gemini accounts independently of Antigravity's Claude and GPT allowance", () => {
@@ -187,7 +231,7 @@ describe("AccountPool", () => {
       providers,
       requestedInstanceId: ProviderInstanceId.make("agy-1"),
       model,
-      strategy: "quota_aware",
+      strategy: "balanced",
       nowMs: NOW_MS,
     });
     expect(selected).toBe("agy-0");
@@ -209,11 +253,136 @@ describe("AccountPool", () => {
       providers,
       requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-opus-5-5",
-      strategy: "quota_aware",
+      strategy: "balanced",
       nowMs: NOW_MS,
     });
 
     expect(selected).toBe("claudeAgent");
+  });
+
+  it("preserves prompt cache on balanced turns until low quota or a large rebalance gap", () => {
+    const pick = (usedA: number, usedB: number) =>
+      selectPooledTurnInstance({
+        providers: [
+          makeProvider({
+            instanceId: "claude-a",
+            windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: usedA })],
+          }),
+          makeProvider({
+            instanceId: "claude-b",
+            windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: usedB })],
+          }),
+        ],
+        requestedInstanceId: ProviderInstanceId.make("claude-a"),
+        model: "claude-opus-5-5",
+        strategy: "balanced",
+        nowMs: NOW_MS,
+      });
+
+    // 55% vs 85% remaining (30% gap < 35%): stay on claude-a to preserve prompt cache.
+    expect(pick(45, 15)).toBe("claude-a");
+    // 55% vs 90% remaining (35% gap >= 35%): rebalance to claude-b.
+    expect(pick(45, 10)).toBe("claude-b");
+    // 15% vs 35% remaining (< 20% floor with 20% gain >= 15%): preemptively switch.
+    expect(pick(85, 65)).toBe("claude-b");
+    // 15% vs 25% remaining (< 20% floor, but gain 10% < 15%): stay on claude-a.
+    expect(pick(85, 75)).toBe("claude-a");
+  });
+
+  it("drains active lowest-remaining accounts before touching fresh accounts in drain_first mode", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "claude-fresh",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 0 })],
+      }),
+      makeProvider({
+        instanceId: "claude-mid",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 40 })],
+      }),
+      makeProvider({
+        instanceId: "claude-low",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 80 })],
+      }),
+      makeProvider({
+        instanceId: "claude-below-floor",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 97 })],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claude-fresh"),
+      model: "claude-opus-5-5",
+      strategy: "drain_first",
+      nowMs: NOW_MS,
+    });
+
+    // claude-low (20% left) is activated and above the 5% floor, beating mid (60%), fresh (100%), and below-floor (3%).
+    expect(selected).toBe("claude-low");
+  });
+
+  it("prioritizes an account with an imminent reset in drain_first mode", () => {
+    const providers = [
+      makeProvider({
+        instanceId: "claude-lower",
+        windows: [
+          makeWindow({
+            id: "five_hour",
+            kind: "session",
+            usedPercent: 75,
+            resetsAt: "2026-12-01T16:30:00.000Z", // 4.5h left
+            windowDurationMins: 300,
+          }),
+        ],
+      }),
+      makeProvider({
+        instanceId: "claude-expiring",
+        windows: [
+          makeWindow({
+            id: "five_hour",
+            kind: "session",
+            usedPercent: 60,
+            resetsAt: "2026-12-01T12:45:00.000Z", // 45m left (< 2h imminent)
+            windowDurationMins: 300,
+          }),
+        ],
+      }),
+    ];
+
+    const selected = selectBestPooledInstance({
+      providers,
+      requestedInstanceId: ProviderInstanceId.make("claude-lower"),
+      model: "claude-opus-5-5",
+      strategy: "drain_first",
+      nowMs: NOW_MS,
+    });
+
+    expect(selected).toBe("claude-expiring");
+  });
+
+  it("keeps cache sticky on drain_first turns until the 5% low-water floor, then switches", () => {
+    const pick = (usedA: number, usedB: number) =>
+      selectPooledTurnInstance({
+        providers: [
+          makeProvider({
+            instanceId: "claude-a",
+            windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: usedA })],
+          }),
+          makeProvider({
+            instanceId: "claude-b",
+            windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: usedB })],
+          }),
+        ],
+        requestedInstanceId: ProviderInstanceId.make("claude-a"),
+        model: "claude-opus-5-5",
+        strategy: "drain_first",
+        nowMs: NOW_MS,
+      });
+
+    // 10% remaining (> 5% floor): stay on claude-a even though claude-b has 95%.
+    expect(pick(90, 5)).toBe("claude-a");
+    // 5% remaining (<= 5% floor): preemptively switch to claude-b before hitting 429.
+    expect(pick(95, 5)).toBe("claude-b");
   });
 
   it("counts the runs an account already carries, so a parent's children spread over equal quota", () => {
@@ -228,7 +397,7 @@ describe("AccountPool", () => {
         providers,
         requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
         model: "claude-opus-5-5",
-        strategy: "quota_aware",
+        strategy: "balanced",
         nowMs: NOW_MS,
         switchMargin: 0,
         inFlightByInstance: new Map(
@@ -269,7 +438,7 @@ describe("AccountPool", () => {
         providers,
         requestedInstanceId: ProviderInstanceId.make("claude-team1"),
         model: "claude-opus-5-5",
-        strategy: "quota_aware",
+        strategy: "balanced",
         nowMs: NOW_MS,
         switchMargin: 0,
         inFlightByInstance: new Map([[ProviderInstanceId.make("claudeAgent"), runsOnLead]]),
@@ -289,7 +458,7 @@ describe("AccountPool", () => {
       providers,
       requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-opus-5-5",
-      strategy: "quota_aware",
+      strategy: "balanced",
       nowMs: NOW_MS,
       switchMargin: 0,
       inFlightByInstance: new Map([
@@ -301,21 +470,49 @@ describe("AccountPool", () => {
     expect(selected).toBe("claude-team2");
   });
 
-  it("keeps Priority on the requested account however many runs it carries", () => {
-    const providers = ["claudeAgent", "claude-team1"].map((instanceId) =>
-      makeProvider({ instanceId }),
-    );
+  it("overflows parallel subagent fan-out in drain_first mode once projected remaining hits the buffer", () => {
+    const a = ProviderInstanceId.make("claude-a");
+    const b = ProviderInstanceId.make("claude-b");
+    const c = ProviderInstanceId.make("claude-c");
+    const providers = [
+      makeProvider({
+        instanceId: "claude-a",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 70 })], // 30% left
+      }),
+      makeProvider({
+        instanceId: "claude-b",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 30 })], // 70% left (activated)
+      }),
+      makeProvider({
+        instanceId: "claude-c",
+        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 0 })], // 100% left (fresh)
+      }),
+    ];
+    const pending = new Map<ProviderInstanceId, number>();
+    const route = () =>
+      reserveDelegatedInstance({
+        providers,
+        requestedInstanceId: a,
+        model: "claude-opus-5-5",
+        strategy: "drain_first",
+        nowMs: NOW_MS,
+        // Parent occupies 1 slot on claude-a -> projected 20% (> 15% buffer).
+        inFlightByInstance: new Map([[a, 1]]),
+        pending,
+      });
 
-    const selected = selectBestPooledInstance({
-      providers,
-      requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
-      model: "claude-opus-5-5",
-      strategy: "priority",
-      nowMs: NOW_MS,
-      inFlightByInstance: new Map([[ProviderInstanceId.make("claudeAgent"), 5]]),
-    });
-
-    expect(selected).toBe("claudeAgent");
+    // First child still fits comfortably on claude-a (projected 20% > 15%).
+    expect(route()?.instanceId).toBe(a);
+    // Second child sees claude-a at projected 10% (<= 15%), so it overflows to activated claude-b.
+    expect(route()?.instanceId).toBe(b);
+    // Next children keep draining claude-b while its projected remaining stays > 15%, without touching fresh claude-c.
+    expect(route()?.instanceId).toBe(b);
+    expect(route()?.instanceId).toBe(b);
+    expect(route()?.instanceId).toBe(b);
+    expect(route()?.instanceId).toBe(b);
+    // Once claude-b drops to projected 20% -> 10% (<= 15%), fan-out overflows to fresh claude-c.
+    expect(route()?.instanceId).toBe(b);
+    expect(route()?.instanceId).toBe(c);
   });
 
   it("holds a routed child's place until released, so dispatches racing for one parent spread", () => {
@@ -333,7 +530,7 @@ describe("AccountPool", () => {
         providers,
         requestedInstanceId: lead,
         model: "claude-opus-5-5",
-        strategy: "quota_aware",
+        strategy: "balanced",
         nowMs: NOW_MS,
         inFlightByInstance: new Map([[lead, 1]]),
         pending,
@@ -366,7 +563,7 @@ describe("AccountPool", () => {
         providers: exhausted,
         requestedInstanceId: lead,
         model: "claude-opus-5-5",
-        strategy: "quota_aware",
+        strategy: "balanced",
         nowMs: NOW_MS,
         inFlightByInstance: new Map(),
         pending: idle,
@@ -409,7 +606,7 @@ describe("AccountPool", () => {
       providers,
       requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-opus-5-5",
-      strategy: "quota_aware",
+      strategy: "balanced",
       nowMs: NOW_MS,
       cooldowns,
     });
@@ -437,7 +634,7 @@ describe("AccountPool", () => {
       providers,
       requestedInstanceId: ProviderInstanceId.make("codex"),
       model: "gpt-6.2-sol",
-      strategy: "quota_aware",
+      strategy: "balanced",
       nowMs: NOW_MS,
       excludeInstanceIds: [ProviderInstanceId.make("codex")],
     });
@@ -472,38 +669,11 @@ describe("AccountPool", () => {
       providers,
       requestedInstanceId: ProviderInstanceId.make("codex"),
       model: "gpt-6.2-sol",
-      strategy: "quota_aware",
+      strategy: "balanced",
       nowMs: NOW_MS,
     });
 
     expect(selected).toBe("codex");
-  });
-
-  it("supports priority strategy by preferring requested if healthy, else first healthy in order", () => {
-    const providers = [
-      makeProvider({
-        instanceId: "claudeAgent",
-        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 100 })],
-      }),
-      makeProvider({
-        instanceId: "claude-team1",
-        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 70 })],
-      }),
-      makeProvider({
-        instanceId: "claude-team2",
-        windows: [makeWindow({ id: "five_hour", kind: "session", usedPercent: 5 })],
-      }),
-    ];
-
-    const selected = selectBestPooledInstance({
-      providers,
-      requestedInstanceId: ProviderInstanceId.make("claudeAgent"),
-      model: "claude-opus-5-5",
-      strategy: "priority",
-      nowMs: NOW_MS,
-    });
-
-    expect(selected).toBe("claude-team1");
   });
 
   it("produces an immediate failover dispatch command when a thread hits usage_limit and a peer account is available", () => {
@@ -540,7 +710,7 @@ describe("AccountPool", () => {
         },
       },
       providers,
-      strategy: "quota_aware",
+      strategy: "balanced",
       nowMs: NOW_MS,
       cooldowns,
     });

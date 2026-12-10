@@ -523,7 +523,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "account-pool-strategy",
     title: msg("Account pool strategy"),
     to: "/settings/threads",
-    searchTerms: [msg("quota aware priority account pool routing strategy")],
+    searchTerms: [msg("balanced drain first quota account pool routing strategy")],
   },
   {
     id: "working-shelf",

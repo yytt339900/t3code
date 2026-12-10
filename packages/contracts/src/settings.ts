@@ -1430,6 +1430,32 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
+export const AccountPoolStrategy = Schema.Literals(["balanced", "drain_first"]);
+export type AccountPoolStrategy = typeof AccountPoolStrategy.Type;
+
+const LegacyAccountPoolStrategy = Schema.Literals([
+  "balanced",
+  "drain_first",
+  "quota_aware",
+  "priority",
+]);
+
+const AccountPoolStrategySetting = LegacyAccountPoolStrategy.pipe(
+  Schema.decodeTo(
+    AccountPoolStrategy,
+    SchemaTransformation.transform<AccountPoolStrategy, typeof LegacyAccountPoolStrategy.Type>({
+      decode: (value) => {
+        if (value === "quota_aware") return "balanced";
+        if (value === "priority") return "drain_first";
+        return value;
+      },
+      encode: (value) => value,
+    }),
+  ),
+);
+
+const DEFAULT_ACCOUNT_POOL_STRATEGY: AccountPoolStrategy = "balanced";
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1533,8 +1559,8 @@ export const ServerSettings = Schema.Struct({
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   accountPoolEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  accountPoolStrategy: Schema.Literals(["quota_aware", "priority"]).pipe(
-    Schema.withDecodingDefault(Effect.succeed("quota_aware" as const)),
+  accountPoolStrategy: AccountPoolStrategySetting.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_ACCOUNT_POOL_STRATEGY)),
   ),
   accountPoolPinnedInstances: Schema.Record(Schema.String, ProviderInstanceId).pipe(
     Schema.withDecodingDefault(Effect.succeed({} as Record<string, ProviderInstanceId>)),
@@ -2006,7 +2032,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   accountPoolEnabled: Schema.optionalKey(Schema.Boolean),
-  accountPoolStrategy: Schema.optionalKey(Schema.Literals(["quota_aware", "priority"])),
+  accountPoolStrategy: Schema.optionalKey(AccountPoolStrategySetting),
   accountPoolPinnedInstances: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.NullOr(ProviderInstanceId)),
   ),

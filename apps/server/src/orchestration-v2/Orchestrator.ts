@@ -237,7 +237,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { selectPooledCodexTurnInstance } from "./AccountPool.ts";
+import { selectPooledTurnInstance } from "./AccountPool.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1785,25 +1785,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
-  const routePooledCodexTurn = Effect.fn("Orchestrator.routePooledCodexTurn")(function* (
+  const routePooledTurn = Effect.fn("Orchestrator.routePooledTurn")(function* (
     projectId: ProjectId,
     selection: ModelSelection,
   ) {
     if (Option.isNone(providerRegistry)) return selection;
     const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-    if (
-      !settings.accountPoolEnabled ||
-      settings.accountPoolPinnedInstances["codex"] !== undefined
-    ) {
+    if (!settings.accountPoolEnabled) {
       return selection;
     }
     const providers = yield* providerRegistry.value.getProviders;
+    const requested = providers.find((provider) => provider.instanceId === selection.instanceId);
     if (
-      providers.find((provider) => provider.instanceId === selection.instanceId)?.driver !== "codex"
+      requested === undefined ||
+      settings.accountPoolPinnedInstances[requested.driver] !== undefined
     ) {
       return selection;
     }
-    const instanceId = selectPooledCodexTurnInstance({
+    const instanceId = selectPooledTurnInstance({
       providers: providers.filter(
         (provider) => !instanceDisabledForProject(settings, projectId, provider.instanceId),
       ),
@@ -1812,7 +1811,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       strategy: settings.accountPoolStrategy,
       nowMs: DateTime.toEpochMillis(yield* DateTime.now),
     });
-    return instanceId === selection.instanceId ? selection : { ...selection, instanceId };
+    if (instanceId === selection.instanceId) {
+      return selection;
+    }
+    yield* Effect.logInfo("orchestration-v2.account-pool.turn-routed", {
+      fromInstanceId: selection.instanceId,
+      toInstanceId: instanceId,
+      driver: requested.driver,
+      model: selection.model,
+      strategy: settings.accountPoolStrategy,
+    });
+    return { ...selection, instanceId };
   });
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
@@ -2771,7 +2780,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         isNativeMaintenanceCommand(queuedMessage) ||
         isBufferedProviderNotification(queuedMessage)
           ? queuedSelection
-          : yield* routePooledCodexTurn(projection.thread.projectId, queuedSelection);
+          : yield* routePooledTurn(projection.thread.projectId, queuedSelection);
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -8558,10 +8567,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       startsOrQueuesRun &&
       !shouldQueue &&
+      command.usageLimitContinuationOfRunId === undefined &&
       !isNativeMaintenanceCommand(command) &&
       !isBufferedProviderNotification(incomingMessage)
     ) {
-      modelSelection = yield* routePooledCodexTurn(projection.thread.projectId, modelSelection);
+      modelSelection = yield* routePooledTurn(projection.thread.projectId, modelSelection);
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
