@@ -9269,6 +9269,129 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect(
+    "quota-switch candidates are one account's running latest runs, served by the partial index",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const seed = Effect.fnUntraced(function* (suffix: string, status: "running" | "completed") {
+          const threadId = ThreadId.make(`thread:${suffix}`);
+          const runId = RunId.make(`run:${suffix}`);
+          const rootNodeId = NodeId.make(`node:${suffix}`);
+          yield* store.apply({
+            id: EventId.make(`event:${suffix}:thread-created`),
+            type: "thread.created",
+            threadId,
+            occurredAt: now,
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: ProjectId.make(`project:${suffix}`),
+              title: "Quota switch candidate",
+              providerInstanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: threadId,
+              },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          });
+          yield* store.apply({
+            id: EventId.make(`event:${suffix}:run-created`),
+            type: "run.created",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make(`message:${suffix}`),
+              rootNodeId,
+              activeAttemptId: null,
+              status,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: status === "completed" ? now : null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          });
+          return { threadId, runId };
+        });
+        const live = yield* seed("quota-switch-live", "running");
+        const done = yield* seed("quota-switch-done", "completed");
+        const archived = yield* seed("quota-switch-archived", "running");
+        const archivedThread = (yield* store.getThreadProjection(archived.threadId)).thread;
+        yield* store.apply({
+          id: EventId.make("event:quota-switch-archived:archived"),
+          type: "thread.archived",
+          threadId: archived.threadId,
+          occurredAt: now,
+          payload: { ...archivedThread, archivedAt: now },
+        });
+
+        const { statements, tracer } = traceSqlStatements();
+        const candidates = yield* store
+          .getQuotaSwitchCandidates({ instanceId: providerInstanceId, now })
+          .pipe(Effect.withTracer(tracer));
+        // The store is shared across this file's tests; assert membership, not the whole list.
+        const candidate = candidates.find((row) => row.threadId === live.threadId);
+        assert.isDefined(candidate);
+        assert.equal(candidate?.runId, live.runId);
+        assert.deepEqual(candidate?.modelSelection, modelSelection);
+        assert.isUndefined(candidates.find((row) => row.threadId === done.threadId));
+        assert.isUndefined(candidates.find((row) => row.threadId === archived.threadId));
+        assert.deepEqual(
+          yield* store.getQuotaSwitchCandidates({
+            instanceId: ProviderInstanceId.make("codex-other"),
+            now,
+          }),
+          [],
+        );
+        const query = statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_runs r"),
+        );
+        assert.isDefined(query);
+        const sql = yield* SqlClient.SqlClient;
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.match(plan, /orchestration_v2_projection_runs_running_instance_idx/);
+        // A settled thread cannot start new work either.
+        yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')
+        WHERE thread_id = ${live.threadId}`;
+        assert.isUndefined(
+          (yield* store.getQuotaSwitchCandidates({ instanceId: providerInstanceId, now })).find(
+            (row) => row.threadId === live.threadId,
+          ),
+        );
+      }),
+  );
+
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;

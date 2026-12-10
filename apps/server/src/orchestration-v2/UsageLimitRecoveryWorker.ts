@@ -5,11 +5,15 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type ServerProvider,
+  type ServerSettings as ServerSettingsConfig,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -17,6 +21,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   type AccountPoolStrategy,
+  codexCreditStatus,
   recordAccountCooldown,
   selectBestPooledInstance,
 } from "./AccountPool.ts";
@@ -179,6 +184,156 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  // Quota ticks are provider snapshot changes, not domain events; they wake the mid-turn switch.
+  yield* forkParked(Stream.runForEach(providerRegistry.streamChanges, () => due.invalidate));
+
+  const quotaSwitch = Effect.fn("UsageLimitRecoveryWorker.quotaSwitch")(function* (input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly preferences: ServerSettingsConfig;
+    readonly now: DateTime.Utc;
+    readonly nowMs: number;
+  }) {
+    let acted = false;
+    for (const provider of input.providers) {
+      if (provider.driver !== "codex" || !exhaustedUsageWindow(provider, input.nowMs)) continue;
+      const candidates = yield* projections.getQuotaSwitchCandidates({
+        instanceId: provider.instanceId,
+        now: input.now,
+      });
+      for (const candidate of candidates) {
+        const model = candidate.modelSelection.model;
+        // "credits" is the silent burn: the plan allowance is spent but Codex keeps answering.
+        if (codexCreditStatus(provider, input.nowMs, model) !== "credits") continue;
+        const enabledProviders = input.providers.filter((entry) =>
+          resolveProjectProviderInstanceEnabled(
+            input.preferences,
+            candidate.projectId,
+            entry.instanceId,
+          ),
+        );
+        const nextInstanceId = selectBestPooledInstance({
+          providers: enabledProviders,
+          requestedInstanceId: provider.instanceId,
+          model,
+          strategy: input.preferences.accountPoolStrategy,
+          nowMs: input.nowMs,
+          excludeInstanceIds: [provider.instanceId],
+          switchMargin: 0,
+        });
+        const next = enabledProviders.find((entry) => entry.instanceId === nextInstanceId);
+        // Moving from one credits balance to another just burns a different account's money.
+        if (
+          nextInstanceId === null ||
+          next === undefined ||
+          codexCreditStatus(next, input.nowMs, model) !== "subscription"
+        ) {
+          continue;
+        }
+        const identity = `${candidate.threadId}:${candidate.runId}`;
+        const terminal = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event: OrchestrationV2DomainEvent) =>
+              event.type === "run.updated" &&
+              event.threadId === candidate.threadId &&
+              event.payload.id === candidate.runId &&
+              (event.payload.status === "interrupted" ||
+                event.payload.status === "failed" ||
+                event.payload.status === "completed" ||
+                event.payload.status === "cancelled"),
+          ),
+          Stream.take(1),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const interruptAccepted = yield* threads
+          .dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make(`quota-switch-interrupt:${identity}`),
+            threadId: candidate.threadId,
+            runId: candidate.runId,
+            reason:
+              "The account's subscription quota ran out mid-turn; switching to another pool account.",
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.account-pool.quota-switch-interrupt-failed", {
+                threadId: candidate.threadId,
+                cause,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+        if (!interruptAccepted) {
+          yield* Fiber.interrupt(terminal);
+          continue;
+        }
+        const settled = yield* Effect.timeoutOption(Fiber.join(terminal), "30 seconds");
+        if (Option.isNone(settled)) {
+          yield* Fiber.interrupt(terminal);
+          continue;
+        }
+        const projection = yield* projections
+          .getThreadProjection(candidate.threadId)
+          .pipe(Effect.option);
+        if (Option.isNone(projection)) continue;
+        const thread = projection.value.thread;
+        const run = projection.value.runs.find((entry) => entry.id === candidate.runId);
+        // Only our own interrupt earns a continuation: a completed turn needs none, a failed
+        // usage-limit turn belongs to the failover sweep, and a newer run supersedes this one.
+        if (
+          run?.status !== "interrupted" ||
+          projection.value.runs.at(-1)?.id !== candidate.runId ||
+          thread.archivedAt !== null ||
+          thread.deletedAt !== null ||
+          thread.settledOverride === "settled" ||
+          projection.value.runtimeRequests.some((request) => request.status === "pending")
+        ) {
+          continue;
+        }
+        recordAccountCooldown({
+          instanceId: provider.instanceId,
+          resetAtIso: exhaustedUsageWindow(provider, input.nowMs, model)?.resetsAt ?? null,
+          nowMs: input.nowMs,
+        });
+        const continuationIdentity = `quota-switch:${identity}:${nextInstanceId}`;
+        const accepted = yield* threads
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(continuationIdentity),
+            messageId: MessageId.make(continuationIdentity),
+            threadId: candidate.threadId,
+            modelSelection: { ...candidate.modelSelection, instanceId: nextInstanceId },
+            text: "Continue where you left off.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.map((result) =>
+              result.storedEvents.some(({ event }) => event.type === "run.created"),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.account-pool.quota-switch-failed", {
+                threadId: candidate.threadId,
+                cause,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+        if (accepted) {
+          acted = true;
+          yield* Effect.logInfo("orchestration-v2.account-pool.quota-switch", {
+            threadId: candidate.threadId,
+            fromInstanceId: provider.instanceId,
+            toInstanceId: nextInstanceId,
+            model,
+          });
+        }
+      }
+    }
+    return acted;
+  });
+
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -191,10 +346,9 @@ const makeSweep = Effect.gen(function* () {
       snooze: preferences.snoozeLimitedThreads,
       failover: preferences.accountPoolEnabled,
     });
-    const allProviders =
-      preferences.accountPoolEnabled && candidates.length > 0
-        ? yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => []))
-        : [];
+    const allProviders = preferences.accountPoolEnabled
+      ? yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => []))
+      : [];
     let acted = false;
     for (const thread of candidates) {
       if (preferences.accountPoolEnabled && allProviders.length > 0) {
@@ -261,6 +415,10 @@ const makeSweep = Effect.gen(function* () {
           }),
         ),
       );
+    }
+    if (preferences.accountPoolEnabled && allProviders.length > 0) {
+      const switched = yield* quotaSwitch({ providers: allProviders, preferences, now, nowMs });
+      acted = acted || switched;
     }
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;

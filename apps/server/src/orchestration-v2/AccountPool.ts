@@ -52,7 +52,8 @@ function providerSupportsModel(provider: ServerProvider, model: string): boolean
   );
 }
 
-function codexCreditStatus(provider: ServerProvider, nowMs: number, model: string) {
+/** "credits" means the plan allowance is spent and Codex silently burns paid credits instead. */
+export function codexCreditStatus(provider: ServerProvider, nowMs: number, model: string) {
   const limits = provider.usageLimits;
   const windows = limits?.windows ?? [];
   const creditWindow = windows.find((window) => window.id === "individual");
