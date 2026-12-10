@@ -53,6 +53,7 @@ import {
 import {
   createOverrideRateTable,
   isUnlistedModel,
+  lookupBuiltInRate,
   parseRateTable,
   type RateTable,
 } from "./usagePricing.ts";
@@ -1087,7 +1088,8 @@ export const make = Effect.gen(function* () {
         for (const record of file.records) {
           const alias = modelAliases.get(record.model);
           const model = alias ?? record.model;
-          if (priceOverrides.has(model.trim())) continue;
+          if (priceOverrides.has(model.trim()) || lookupBuiltInRate(record.provider, model))
+            continue;
           rateModels.add(alias === undefined ? (record.rateModel ?? model) : model);
         }
       }

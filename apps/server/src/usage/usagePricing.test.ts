@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { cursorRateModel } from "@t3tools/provider-cursor/server/accountUsage";
-import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
+import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usage";
 import {
   cacheSavingsUsd,
   createOverrideRateTable,
@@ -28,11 +28,13 @@ describe("usage pricing", () => {
     model: string,
     reportedCostUsd: number | null = null,
     speed: UsageSpeed = "standard",
+    provider: UsageRecord["provider"] = "claude",
   ) => ({
     model,
     totals,
     reportedCostUsd,
     speed,
+    provider,
   });
 
   it("uses custom token rates ahead of public and provider-reported costs", () => {
@@ -62,7 +64,7 @@ describe("usage pricing", () => {
       "openrouter/x-ai/grok-4.7": rate(3e-6, 0.5e-6),
     });
     const cursorRecord = (model: string) => ({
-      ...record(model, 0.25),
+      ...record(model, 0.25, "standard", "cursor"),
       rateModel: cursorRateModel(model),
     });
 
@@ -73,6 +75,29 @@ describe("usage pricing", () => {
       costUsd: 0.25,
       costSource: "providerReported",
     });
+  });
+
+  it("uses DeepSeek's off-peak estimate for Qwen Flash when public rates are missing or differ", () => {
+    const model = "deepseek-v4.1-flash";
+    const flash = record(model, null, "standard", "qwen");
+    const qwenRecord = { ...flash, totals: { ...flash.totals, cacheCreationTokens: 0 } };
+    const publicRates = parseRateTable({ [model]: rate(1e-6) });
+
+    for (const table of [parseRateTable({}), publicRates]) {
+      const priced = priceUsage(table, qwenRecord);
+      expect(priced.costSource).toBe("modelPriced");
+      expect(priced.costUsd).toBeCloseTo(0.753);
+      expect(priced.categoryCostUsd?.input).toBeCloseTo(0.15);
+      expect(priced.categoryCostUsd?.cacheRead).toBeCloseTo(0.003, 6);
+      expect(priced.categoryCostUsd?.output).toBeCloseTo(0.6);
+      expect(cacheSavingsUsd(table, qwenRecord)).toBeCloseTo(0.147, 6);
+    }
+
+    expect(priceUsage(publicRates, { ...qwenRecord, provider: "opencode" }).costUsd).toBeCloseTo(7);
+    const overrides = createOverrideRateTable({
+      [model]: { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 3 },
+    });
+    expect(priceUsage(publicRates, qwenRecord, overrides).costUsd).toBeCloseTo(5);
   });
 
   it("falls back to the display model when the rate model is unlisted", () => {
@@ -232,6 +257,7 @@ describe("usage pricing", () => {
     ) => ({
       model,
       speed,
+      provider: "claude" as const,
       reportedCostUsd: null,
       totals: {
         uncachedInputTokens: totals.uncached,
@@ -284,6 +310,7 @@ describe("usage pricing", () => {
       priceUsage(table, {
         model: "gpt-6-sol",
         speed,
+        provider: "codex",
         ...(modelCalls === undefined ? {} : { modelCalls }),
         reportedCostUsd: null,
         totals: {

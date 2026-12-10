@@ -60,6 +60,23 @@ export function createOverrideRateTable(
   );
 }
 
+// Use DeepSeek's official off-peak API rates to estimate usage covered by Qwen's Token Plan.
+// https://api-docs.deepseek.com/quick_start/pricing/
+const QWEN_DEEPSEEK_RATES = createOverrideRateTable({
+  "deepseek-v4.1-flash": {
+    inputCostPerMillionTokens: 0.15,
+    outputCostPerMillionTokens: 0.6,
+    cacheReadCostPerMillionTokens: 0.003,
+  },
+});
+
+export function lookupBuiltInRate(
+  provider: UsageRecord["provider"],
+  model: string,
+): ModelRate | undefined {
+  return provider === "qwen" ? QWEN_DEEPSEEK_RATES.get(normalizeRateKey(model)) : undefined;
+}
+
 type LiteLlmEntry = Readonly<Record<string, unknown>>;
 
 function finiteNumber(value: unknown): number | null {
@@ -333,6 +350,7 @@ function resolveRate(table: RateTable, model: string): ModelRate | null {
 
 export type PricedRecord = Pick<
   UsageRecord,
+  | "provider"
   | "model"
   | "rateModel"
   | "totals"
@@ -343,6 +361,8 @@ export type PricedRecord = Pick<
 >;
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
+  const builtIn = lookupBuiltInRate(record.provider, record.model);
+  if (builtIn !== undefined) return builtIn;
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
   return rate ?? lookupRate(table, record.model);
 }
