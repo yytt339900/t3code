@@ -185,6 +185,102 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
   );
 });
 
+it.effect(
+  "starts HTTP quota reauth on the configured origin and rejects unsafe verification URLs",
+  () => {
+    const calls: Array<{ method: string; url: string; auth: string | undefined }> = [];
+    let reauthBody: Record<string, unknown> = {
+      status: "pending",
+      verificationUrl: "https://auth.example.test/device",
+      expiresInSeconds: 60,
+    };
+    let authenticated = false;
+    const client = HttpClient.make((request, url) =>
+      Effect.sync(() => {
+        calls.push({ method: request.method, url: url.href, auth: request.headers.authorization });
+        if (request.method === "POST") {
+          return HttpClientResponse.fromWeb(request, Response.json(reauthBody));
+        }
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            version: 1,
+            accounts: [
+              authenticated
+                ? {
+                    id: "qwen",
+                    label: "Qwen · Token Plan",
+                    windows: [{ id: "1m", kind: "monthly", label: "Monthly", usedPercent: 18 }],
+                  }
+                : {
+                    id: "qwen",
+                    label: "Qwen · Token Plan",
+                    windows: [],
+                    reauth: { reason: "Token expired" },
+                  },
+            ],
+          }),
+        );
+      }),
+    );
+    return Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      const sourceId = UsageLimitSourceId.make("qwen");
+      const pending = yield* sources.reauthHttpAccount({ sourceId, accountId: "qwen" });
+      expect(pending).toEqual({
+        status: "pending",
+        verificationUrl: "https://auth.example.test/device",
+        expiresInSeconds: 60,
+      });
+      expect(calls.find((call) => call.method === "POST")).toEqual({
+        method: "POST",
+        url: "https://quota.test/quota/qwen/reauth",
+        auth: "Bearer test-token",
+      });
+
+      reauthBody = { status: "pending", verificationUrl: "javascript:alert(1)" };
+      const unsafe = yield* sources
+        .reauthHttpAccount({ sourceId, accountId: "qwen" })
+        .pipe(Effect.flip);
+      expect(unsafe.detail).toBe("The HTTP quota source returned an unsafe verification URL.");
+
+      const traversal = yield* sources
+        .reauthHttpAccount({ sourceId, accountId: "../zcode" })
+        .pipe(Effect.flip);
+      expect(traversal.detail).toBe("Invalid quota account identifier.");
+
+      authenticated = true;
+      reauthBody = { status: "authenticated" };
+      const refreshed = yield* sources.reauthHttpAccount({ sourceId, accountId: "qwen" });
+      expect(refreshed).toEqual({ status: "authenticated" });
+      expect((yield* sources.current)[0]?.quotaAccounts?.[0]?.windows).toHaveLength(1);
+    }).pipe(
+      Effect.provide([
+        Layer.succeed(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: (references) => Effect.succeed(references.map(() => undefined)),
+          invalidate: () => Effect.void,
+        }),
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("qwen")]: {
+              kind: "http",
+              url: "https://quota.test/quota/qwen",
+              managementKey: "test-token",
+              enabled: true,
+            },
+          },
+        }),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(HttpClient.HttpClient, client),
+        NodeCrypto.layer,
+      ]),
+    );
+  },
+);
+
 it.effect("reads a management key from its secret provider", () => {
   const authorizations: Array<string | undefined> = [];
   const keySource = (reference: string) => ({

@@ -2997,8 +2997,8 @@
   "e64a058cde21bcdc": "Uppdatera klienten och servern till kompatibla versioner.",
   "2682ac8c9cb59733": "Uppladdningen misslyckades. Tryck för att försöka igen.",
   "e8e07f50232cd188": "0 byte",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " kB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " kB"],
   "8393d630bdc22274": [
@@ -3681,6 +3681,7 @@
   "a8c1a1e41c6653b5": "Användningsdatabas och Go-nyckel",
   "a3bf51268bc1a6eb": "Konversationshistorik",
   "38d3b175ee996092": "Kontots användning från Cursor",
+  "1be96d7be1972dd9": "Lokala användningsposter",
   "991b6ef93df44316": "Sessionshistorik",
   "ffe2543835965fb9": ["Uppdaterar ", ["provider"], "…"],
   "5bf4e4a7d3901fc7": ["Uppdaterar ", ["count"], " leverantörer…"],
@@ -7265,11 +7266,6 @@
   "4999654db9f660b2": "Tillbaka till dokumentet",
   "5957c075ecbc3906": "Förhandsvisningen misslyckades",
   "c93f1b3dfbe58a92": "För stor för att bläddra i här",
-  "c1d2d725cc63205d": [
-    "Bläddring fungerar upp till ",
-    ["size"],
-    ". Spara ZIP-filen för att öppna den i en annan app."
-  ],
   "ea130b171ebcb8cd": "Nedladdningen avbröts",
   "bde787813659d239": "ZIP-filen laddades inte ned. Försök igen för att lista dess filer.",
   "b401dc3c2f7e61bb": "Kunde inte ladda ned ZIP-filen",
@@ -7289,6 +7285,11 @@
     " med den här anslutningen."
   ],
   "38c6c6f018794713": "Laddar ned ZIP-filen så att dess filer kan listas.",
+  "c1d2d725cc63205d": [
+    "Bläddring fungerar upp till ",
+    ["size"],
+    ". Spara ZIP-filen för att öppna den i en annan app."
+  ],
   "d54c1e5dcbd19298": "Filtrera filer i ZIP",
   "1b3dad9b33723237": [
     [
@@ -7679,6 +7680,7 @@
   "e5303c69b96c06dc": "Granska ändringar",
   "d06b4f34bb41ab30": "Kopiera PR-länk eller tråd",
   "ee6c5844f9bfa854": "Dela med en gäst",
+  "37217296b2d03faf": "Flytta till projekt…",
   "338147cdb95ab166": "Fortsätt på en annan dator",
   "4e5476e3ca5fb3ab": ["Ny tråd · ", ["environment"]],
   "f101ed3586e8039c": "Stäng kommandopaletten",
@@ -7721,6 +7723,7 @@
   "b7dc7d87177ab427": "Projektet skapades men har inte nått den här enheten än. Det visas i projektlistan när anslutningen har kommit ikapp.",
   "f547f83be0bbe900": "Skapat utan en första commit",
   "9311d191093f2b50": ["Kunde inte skapa ", ["provider"], "-repot"],
+  "3b89afbe41e33667": "Sökväg till mappen",
   "ea5758af01cd62b9": "Starta eller återanslut en miljö innan du lägger till ett projekt.",
   "e0d8f72e5eb2c0a9": [["provider"], "-repo"],
   "50202720d8a9c7b6": "Klona från en fjärr-URL",
@@ -7744,6 +7747,9 @@
   "47d6ff1f1ce9259b": "Skapa projekt",
   "773b27e0db18f18e": "Lägg till befintligt projekt",
   "ba013365eeb16a3c": "Öppna en mapp eller klona ett repo",
+  "a2b6a9bf7a33afb7": "Byt projektmapp",
+  "e7bd97e7e42f893c": "Välj en arbetsmapp",
+  "39db243430e8a76e": "Använd mapp",
   "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
   "36ece9a6a959f73c": "Det gick inte att starta kloningen.",
   "314c0ce228e82d6e": "Mål för kloning",
@@ -10995,6 +11001,7 @@
   "2d70e3b344c65591": "Konversationen kunde inte visas",
   "84f4cf2931251360": "Skicka feedback för att avböja den här begäran",
   "071b8c1c6ac06f60": "Skicka ett meddelande för att avböja och styra om agenten",
+  "4cf9f622f256004d": "Arbetsmappen saknas",
   "3931dd33281646aa": "Startar uppgiften…",
   "1e4799a24780496c": "Kopiera promptlänk",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
@@ -11355,6 +11362,16 @@
   ],
   "ad759f5617a56aad": "Dess tråd är inte tillgänglig än",
   "2a61b633ec5035a5": "Inga agenter än",
+  "16b4c53c12aac779": "Välj mapp",
+  "73ec94623d406aa9": "Fortsätt utan projekt",
+  "82bae19370780d87": "Kontrollera igen",
+  "498701a5b08b60f0": "Flytta tråden till ett projekt",
+  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
+  "6984eaf8ef935d1e": "Flytta tråd",
+  "0ee67c40e79362f8": "Arbetsmappen saknas",
+  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
+  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
+  "6837963e9a802a65": "Nuvarande mapp",
   "d78f456d2f703d4b": ["Återupptas ", ["date"], "."],
   "d9bd02973d2041d5": ["Återställdes ", ["date"], "."],
   "08dda9f2f412fd4b": ["Återställs ", ["date"], "."],
@@ -11783,6 +11800,7 @@
   "552e139c0166cffe": "I takt",
   "e9a32d3bc6c4b17d": "Under takten",
   "b6ce3d3b43671157": "Konto",
+  "32f5322933d31c65": "Could not start sign-in. Try again.",
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % kvar"],
   "10dd7f02db88e9bd": [
     "Segment ",
@@ -11864,6 +11882,13 @@
     " ",
     "kvar"
   ],
+  "58238cc6633e47bf": "Waiting for sign-in…",
+  "f4c8921f148fac87": "Sign-in expired",
+  "9d6937d55bb2cae1": "Complete authorization in your browser. Limits will refresh automatically.",
+  "f03a69a4b8b37217": "Sign in again to refresh subscription limits.",
+  "366e370da9d8b04c": "Open browser",
+  "bba1e3a22505b87f": "Starting…",
+  "32111e0efc4c768e": "Sign in again",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -12667,22 +12692,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "37217296b2d03faf": "Flytta till projekt…",
-  "3b89afbe41e33667": "Sökväg till mappen",
-  "a2b6a9bf7a33afb7": "Byt projektmapp",
-  "e7bd97e7e42f893c": "Välj en arbetsmapp",
-  "39db243430e8a76e": "Använd mapp",
-  "4cf9f622f256004d": "Arbetsmappen saknas",
-  "16b4c53c12aac779": "Välj mapp",
-  "73ec94623d406aa9": "Fortsätt utan projekt",
-  "82bae19370780d87": "Kontrollera igen",
-  "498701a5b08b60f0": "Flytta tråden till ett projekt",
-  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
-  "6984eaf8ef935d1e": "Flytta tråd",
-  "0ee67c40e79362f8": "Arbetsmappen saknas",
-  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
-  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp",
-  "1be96d7be1972dd9": "Lokala användningsposter"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

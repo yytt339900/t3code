@@ -127,7 +127,7 @@ export function collectLimitNotices(
         notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
       }
       for (const account of source.quotaAccounts ?? []) {
-        if (account.windows.length > 0) continue;
+        if (account.windows.length > 0 || account.reauth !== undefined) continue;
         notices.add(label(environmentLabel, account.label));
       }
     }

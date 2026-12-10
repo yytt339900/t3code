@@ -3,6 +3,8 @@ import {
   HttpQuotaResponse,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
+  type UsageLimitSourceReauthInput,
+  UsageLimitSourceReauthResult,
   type ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
   type ServerSettings,
@@ -18,10 +20,12 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -36,11 +40,16 @@ import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
-const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
+const decodeHttpReauthJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(UsageLimitSourceReauthResult),
+);
+const SAFE_ACCOUNT_ID = /^[a-zA-Z0-9._-]+$/;
+
+const readLimitedResponseText = Effect.fn("UsageLimitSources.readLimitedResponseText")(function* (
   response: HttpClientResponse.HttpClientResponse,
 ) {
   let bytes = 0;
-  const text = yield* response.stream.pipe(
+  return yield* response.stream.pipe(
     Stream.mapEffect((chunk) => {
       bytes += chunk.byteLength;
       return bytes > 1024 * 1024
@@ -59,8 +68,30 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
       (text, chunk) => text + chunk,
     ),
   );
+});
+
+const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
+  response: HttpClientResponse.HttpClientResponse,
+) {
+  const text = yield* readLimitedResponseText(response);
   return yield* decodeHttpQuotaJson(text);
 });
+
+const decodeHttpReauthResponse = Effect.fn("UsageLimitSources.decodeHttpReauthResponse")(function* (
+  response: HttpClientResponse.HttpClientResponse,
+) {
+  const text = yield* readLimitedResponseText(response);
+  return yield* decodeHttpReauthJson(text);
+});
+
+function httpReauthUrl(sourceUrl: URL, accountId: string): URL {
+  const pathname = sourceUrl.pathname.replace(/\/+$/, "");
+  const encoded = encodeURIComponent(accountId);
+  const reauthPath = pathname.endsWith(`/${encoded}`)
+    ? `${pathname}/reauth`
+    : `${pathname}/${encoded}/reauth`;
+  return new URL(reauthPath, sourceUrl.origin);
+}
 
 export class UsageLimitSources extends Context.Service<
   UsageLimitSources,
@@ -71,6 +102,9 @@ export class UsageLimitSources extends Context.Service<
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
+    readonly reauthHttpAccount: (
+      input: UsageLimitSourceReauthInput,
+    ) => Effect.Effect<UsageLimitSourceReauthResult, UsageLimitSourceError>;
   }
 >()("t3/usage/UsageLimitSources") {}
 
@@ -140,6 +174,8 @@ export const make = Effect.gen(function* () {
     const resolved = yield* resolveSettingsSecrets(secrets, UsageLimitSourceConfig, config);
     return settingsSecretLiteral(resolved.managementKey);
   });
+  const scope = yield* Scope.Scope;
+  const reauthWatchers = new Map<string, Fiber.Fiber<void>>();
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
@@ -265,6 +301,108 @@ export const make = Effect.gen(function* () {
     return result;
   }, refreshLock.withPermits(1));
 
+  const watchReauthCompletion = Effect.fn("UsageLimitSources.watchReauthCompletion")(function* (
+    sourceId: UsageLimitSourceId,
+    accountId: string,
+    maxSeconds: number,
+  ) {
+    const watcherKey = `${sourceId}:${accountId}`;
+    const existing = reauthWatchers.get(watcherKey);
+    if (existing) yield* Fiber.interrupt(existing);
+    const maxAttempts = Math.max(1, Math.min(Math.ceil(maxSeconds / 3), 100));
+    const loop = Effect.gen(function* () {
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        yield* Effect.sleep("3 seconds");
+        yield* refresh;
+        const snapshots = yield* Ref.get(stateRef);
+        const snapshot = snapshots.find((entry) => entry.id === sourceId);
+        if (!snapshot) return;
+        const account = snapshot.quotaAccounts?.find((entry) => entry.id === accountId);
+        if (account && account.reauth === undefined && account.windows.length > 0) return;
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (reauthWatchers.get(watcherKey) === fiber) {
+            reauthWatchers.delete(watcherKey);
+          }
+        }),
+      ),
+      Effect.ignoreCause({ log: true }),
+    );
+    const fiber = yield* Effect.forkIn(loop, scope);
+    reauthWatchers.set(watcherKey, fiber);
+  });
+
+  const reauthHttpAccount = Effect.fn("UsageLimitSources.reauthHttpAccount")(function* (
+    input: UsageLimitSourceReauthInput,
+  ) {
+    if (
+      !SAFE_ACCOUNT_ID.test(input.accountId) ||
+      input.accountId === "." ||
+      input.accountId === ".."
+    ) {
+      return yield* new UsageLimitSourceError({ detail: "Invalid quota account identifier." });
+    }
+    const settings = yield* settingsService.getSettings.pipe(
+      Effect.mapError(
+        () => new UsageLimitSourceError({ detail: "Could not read source settings." }),
+      ),
+    );
+    const config = settings.usageLimitSources[input.sourceId];
+    if (!config?.enabled || config.kind !== "http") {
+      return yield* new UsageLimitSourceError({
+        detail: "The HTTP quota source is missing or disabled.",
+      });
+    }
+    const url = URL.parse(config.url);
+    if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
+      return yield* new UsageLimitSourceError({ detail: "Invalid HTTP quota source URL." });
+    }
+    const managementKey = yield* readManagementKey(config);
+    if (typeof config.managementKey !== "string" && !managementKey) {
+      return yield* new UsageLimitSourceError({
+        detail: "Could not resolve the quota source token.",
+      });
+    }
+    const reauthUrl = httpReauthUrl(url, input.accountId);
+    const request = HttpClientRequest.post(reauthUrl).pipe(
+      HttpClientRequest.setHeader("Accept", "application/json"),
+    );
+    const result = yield* http
+      .execute(
+        managementKey
+          ? request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${managementKey}`))
+          : request,
+      )
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(decodeHttpReauthResponse),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.timeout("15 seconds"),
+        Effect.mapError(
+          () =>
+            new UsageLimitSourceError({
+              detail: "Could not start sign-in on the HTTP quota source.",
+            }),
+        ),
+      );
+    if (
+      result.verificationUrl !== undefined &&
+      URL.parse(result.verificationUrl)?.protocol !== "https:"
+    ) {
+      return yield* new UsageLimitSourceError({
+        detail: "The HTTP quota source returned an unsafe verification URL.",
+      });
+    }
+    if (result.status === "authenticated") {
+      yield* refresh;
+    } else {
+      yield* watchReauthCompletion(input.sourceId, input.accountId, result.expiresInSeconds ?? 180);
+    }
+    return result;
+  });
+
   yield* settingsService.streamChanges.pipe(
     Stream.map((settings) => settings.usageLimitSources),
     Stream.changes,
@@ -297,6 +435,7 @@ export const make = Effect.gen(function* () {
   return {
     current: Ref.get(stateRef),
     consumeResetCredit,
+    reauthHttpAccount,
     refresh,
     get streamChanges() {
       return Stream.unwrap(

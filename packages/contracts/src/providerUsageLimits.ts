@@ -89,11 +89,17 @@ export const UsageLimitSourceAccount = Schema.Struct({
 });
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
 
+export const HttpQuotaAccountReauth = Schema.Struct({
+  reason: Schema.optional(TrimmedNonEmptyString),
+});
+export type HttpQuotaAccountReauth = typeof HttpQuotaAccountReauth.Type;
+
 export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   plan: Schema.optional(TrimmedNonEmptyString),
   providerInstanceId: Schema.optional(ProviderInstanceId),
+  reauth: Schema.optional(HttpQuotaAccountReauth),
   windows: Schema.Array(
     Schema.Struct({
       id: ServerProviderUsageWindow.fields.id,
@@ -131,6 +137,19 @@ export type UsageLimitSourceSnapshot = typeof UsageLimitSourceSnapshot.Type;
 
 export const UsageLimitSourceSnapshots = ForwardCompatibleArray(UsageLimitSourceSnapshot);
 export type UsageLimitSourceSnapshots = typeof UsageLimitSourceSnapshots.Type;
+
+export const UsageLimitSourceReauthInput = Schema.Struct({
+  sourceId: UsageLimitSourceId,
+  accountId: TrimmedNonEmptyString,
+});
+export type UsageLimitSourceReauthInput = typeof UsageLimitSourceReauthInput.Type;
+
+export const UsageLimitSourceReauthResult = Schema.Struct({
+  status: Schema.Literals(["authenticated", "pending"]),
+  verificationUrl: Schema.optional(TrimmedNonEmptyString),
+  expiresInSeconds: Schema.optional(NonNegativeInt),
+});
+export type UsageLimitSourceReauthResult = typeof UsageLimitSourceReauthResult.Type;
 
 export const UsageLimitSourceConsumeResetCreditInput = Schema.Struct({
   sourceId: UsageLimitSourceId,

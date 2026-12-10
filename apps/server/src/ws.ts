@@ -2852,6 +2852,7 @@ export const layerWsRpc = (
             );
             return { outcome };
           }),
+        [WS_METHODS.usageLimitSourceReauth]: (input) => usageLimitSources.reauthHttpAccount(input),
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
         [WS_METHODS.providerAuthRespond]: (input) =>
           Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(

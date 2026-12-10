@@ -1,9 +1,11 @@
+import { AuthProvidersManageScope } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaPools,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  type HttpQuotaReauthAction,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -15,7 +17,7 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
+import { AlertTriangleIcon, ExternalLinkIcon, RefreshCwIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -30,6 +32,9 @@ import {
 import { ensureLocalApi } from "../../localApi";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -687,14 +692,92 @@ function PoolWindowCard({
   );
 }
 
+function HttpQuotaReauthCard({ reauth }: { readonly reauth: HttpQuotaReauthAction }) {
+  const canManageProviders = useEnvironmentScope(reauth.environmentId, AuthProvidersManageScope);
+  const runReauth = useAtomCommand(serverEnvironment.reauthUsageLimitSource, {
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [verificationUrl, setVerificationUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const gt = useGT();
+
+  const startReauth = async () => {
+    if (!readEnvironmentScope(reauth.environmentId, AuthProvidersManageScope)) return;
+    setBusy(true);
+    setError(null);
+    const result = await runReauth({
+      environmentId: reauth.environmentId,
+      input: { sourceId: reauth.sourceId, accountId: reauth.accountId },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      if (result.value.status === "authenticated") {
+        setPending(false);
+        setVerificationUrl(null);
+        return;
+      }
+      setPending(true);
+      const url = result.value.verificationUrl ?? null;
+      setVerificationUrl(url);
+      if (url) void ensureLocalApi().shell.openExternal(url);
+      return;
+    }
+    setPending(false);
+    setError(gt`Could not start sign-in. Try again.`);
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border/60 p-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="text-sm font-medium text-foreground">
+          {pending ? <T>Waiting for sign-in…</T> : <T>Sign-in expired</T>}
+        </span>
+        <p className="text-xs text-muted-foreground">
+          {error ??
+            (pending ? (
+              <T>Complete authorization in your browser. Limits will refresh automatically.</T>
+            ) : (
+              (reauth.reason ?? <T>Sign in again to refresh subscription limits.</T>)
+            ))}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {verificationUrl ? (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => void ensureLocalApi().shell.openExternal(verificationUrl)}
+          >
+            <T>Open browser</T>
+            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+          </Button>
+        ) : null}
+        <Button
+          size="xs"
+          variant={pending ? "outline" : "default"}
+          disabled={busy || !canManageProviders}
+          onClick={() => void startReauth()}
+        >
+          <RefreshCwIcon className="size-3.5" aria-hidden="true" />
+          {busy ? <T>Starting…</T> : pending ? <T>Retry</T> : <T>Sign in again</T>}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function PoolSection({
   pool,
   now,
   label: explicitLabel,
+  reauth,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly label?: string | undefined;
+  readonly reauth?: HttpQuotaReauthAction | null | undefined;
 }) {
   const color = barColor(pool.driver);
   const label = explicitLabel ?? providerClients.get(pool.driver)?.label ?? String(pool.driver);
@@ -724,6 +807,7 @@ function PoolSection({
           />
         );
       })}
+      {reauth && windows.length === 0 ? <HttpQuotaReauthCard reauth={reauth} /> : null}
     </section>
   );
 }
@@ -762,7 +846,7 @@ export function UsageLimitsPooled({
         ))}
         {httpPools.map((entry) => (
           <Fragment key={entry.key}>
-            <PoolSection pool={entry.pool} label={entry.label} now={now} />
+            <PoolSection pool={entry.pool} label={entry.label} reauth={entry.reauth} now={now} />
           </Fragment>
         ))}
       </SegmentPopoverContext>

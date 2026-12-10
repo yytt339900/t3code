@@ -16,6 +16,7 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
+  type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -372,10 +373,18 @@ function parseHttpAccountIdentity(account: HttpQuotaAccount): {
   return { displayName: account.label, plan: undefined };
 }
 
+export interface HttpQuotaReauthAction {
+  readonly environmentId: EnvironmentId;
+  readonly sourceId: UsageLimitSourceId;
+  readonly accountId: string;
+  readonly reason: string | undefined;
+}
+
 export interface HttpQuotaPool {
   readonly key: string;
   readonly label: string;
   readonly pool: LimitPool;
+  readonly reauth: HttpQuotaReauthAction | null;
 }
 
 export function collectHttpQuotaPools(
@@ -388,6 +397,7 @@ export function collectHttpQuotaPools(
       readonly driver: ServerProvider["driver"];
       readonly label: string;
       readonly accounts: Map<string, LimitAccount>;
+      reauth: HttpQuotaReauthAction | null;
     }
   >();
   for (const [environmentId, presentation] of presentations) {
@@ -399,7 +409,7 @@ export function collectHttpQuotaPools(
           ? `${presentation.entry.target.label} · ${source.label}`
           : source.label;
       for (const account of source.quotaAccounts ?? []) {
-        if (account.windows.length === 0) continue;
+        if (account.windows.length === 0 && account.reauth === undefined) continue;
         const linked = account.providerInstanceId
           ? providers.find((provider) => provider.instanceId === account.providerInstanceId)
           : undefined;
@@ -419,9 +429,18 @@ export function collectHttpQuotaPools(
           : source.label;
         let group = groups.get(groupKey);
         if (!group) {
-          group = { driver, label: groupLabel, accounts: new Map() };
+          group = { driver, label: groupLabel, accounts: new Map(), reauth: null };
           groups.set(groupKey, group);
         }
+        if (account.reauth !== undefined && group.reauth === null) {
+          group.reauth = {
+            environmentId,
+            sourceId: source.id,
+            accountId: account.id,
+            reason: account.reauth.reason,
+          };
+        }
+        if (account.windows.length === 0) continue;
         const key = `${hubIdentity(environmentId, source)}:${account.id}`;
         const next: LimitAccount = {
           key,
@@ -452,6 +471,7 @@ export function collectHttpQuotaPools(
     key,
     label: group.label,
     pool: buildLimitPool(group.driver, [...group.accounts.values()], now),
+    reauth: group.reauth,
   }));
 }
 

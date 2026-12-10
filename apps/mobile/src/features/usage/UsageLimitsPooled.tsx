@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@t3tools/contracts";
+import { AuthProvidersManageScope, EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -10,6 +10,7 @@ import {
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  type HttpQuotaReauthAction,
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -30,9 +31,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import type { MessageResolver } from "../../i18n/messages";
+import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
@@ -442,6 +446,84 @@ function PoolWindowCard({
   );
 }
 
+function HttpQuotaReauthCard({ reauth }: { readonly reauth: HttpQuotaReauthAction }) {
+  const canManageProviders = useEnvironmentScope(reauth.environmentId, AuthProvidersManageScope);
+  const runReauth = useAtomCommand(serverEnvironment.reauthUsageLimitSource, {
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [verificationUrl, setVerificationUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const startReauth = async () => {
+    if (!readEnvironmentScope(reauth.environmentId, AuthProvidersManageScope)) return;
+    setBusy(true);
+    setError(null);
+    const result = await runReauth({
+      environmentId: reauth.environmentId,
+      input: { sourceId: reauth.sourceId, accountId: reauth.accountId },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      if (result.value.status === "authenticated") {
+        setPending(false);
+        setVerificationUrl(null);
+        return;
+      }
+      setPending(true);
+      const url = result.value.verificationUrl ?? null;
+      setVerificationUrl(url);
+      if (url) void tryOpenExternalUrl(url);
+      return;
+    }
+    setPending(false);
+    setError(resolveNow(msg("Could not start sign-in. Try again.")));
+  };
+
+  return (
+    <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+      <View className="gap-1">
+        <Text className="text-sm font-t3-medium text-foreground">
+          {pending ? <T>Waiting for sign-in…</T> : <T>Sign-in expired</T>}
+        </Text>
+        <Text className="text-xs text-foreground-muted">
+          {error ??
+            (pending ? (
+              <T>Complete authorization in your browser. Limits will refresh automatically.</T>
+            ) : (
+              (reauth.reason ?? <T>Sign in again to refresh subscription limits.</T>)
+            ))}
+        </Text>
+      </View>
+      <View className="flex-row flex-wrap items-center gap-2">
+        {verificationUrl ? (
+          <Pressable
+            accessibilityRole="link"
+            onPress={() => void tryOpenExternalUrl(verificationUrl)}
+            className="min-h-9 items-center justify-center rounded-lg border border-border-subtle px-3 py-1.5 active:opacity-60"
+          >
+            <Text className="text-xs font-t3-medium text-foreground">
+              <T>Open browser</T>
+            </Text>
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: busy || !canManageProviders }}
+          disabled={busy || !canManageProviders}
+          onPress={() => void startReauth()}
+          className="min-h-9 items-center justify-center rounded-lg bg-foreground px-3 py-1.5 active:opacity-60 disabled:opacity-40"
+        >
+          <Text className="text-xs font-t3-medium text-background">
+            {busy ? <T>Starting…</T> : pending ? <T>Retry</T> : <T>Sign in again</T>}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -468,6 +550,7 @@ export function UsageLimitsSection({
       key: String(pool.driver),
       label: providerClients.get(pool.driver)?.label ?? pool.driver,
       pool,
+      reauth: null as HttpQuotaReauthAction | null,
     })),
     ...httpPools,
   ];
@@ -488,7 +571,7 @@ export function UsageLimitsSection({
             : gt`No provider on the selected environments reports subscription limits.`}
         </Text>
       ) : null}
-      {sections.map(({ key, label, pool }) => {
+      {sections.map(({ key, label, pool, reauth }) => {
         const windows = displayLimitWindows(pool);
         return (
           <Fragment key={key}>
@@ -517,6 +600,7 @@ export function UsageLimitsSection({
                   />
                 );
               })}
+              {reauth && windows.length === 0 ? <HttpQuotaReauthCard reauth={reauth} /> : null}
             </View>
           </Fragment>
         );

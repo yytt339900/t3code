@@ -192,4 +192,49 @@ describe("UsageLimitsPooled HTTP quota pools", () => {
     await expect.element(screen.getByText("GLM Coding Plan Lite")).toBeVisible();
     await expect.element(screen.getByText("14% left by now")).toBeVisible();
   });
+
+  it("renders an expired HTTP quota account as a card with a sign-in action", async () => {
+    const qwenInstance: ServerProvider = {
+      ...managedChatGpt("acpRegistry_qwen_code", "Qwen Code"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      usageLimits: undefined,
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desk"),
+        {
+          entry: { target: { label: "Desk" } },
+          serverConfig: {
+            providers: [qwenInstance],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("http-qwen"),
+                kind: "http" as const,
+                label: "Qwen Code",
+                checkedAt,
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "qwen",
+                    label: "Qwen · Token Plan",
+                    providerInstanceId: ProviderInstanceId.make("acpRegistry_qwen_code"),
+                    windows: [],
+                    reauth: { reason: "Session expired." },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+    );
+
+    await expect.element(screen.getByRole("heading", { name: "Qwen Code" })).toBeVisible();
+    await expect.element(screen.getByText("Sign-in expired")).toBeVisible();
+    await expect.element(screen.getByText("Session expired.")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
+  });
 });

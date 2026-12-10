@@ -1865,6 +1865,14 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
       },
     }),
+    reauthUsageLimitSource: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:reauth-usage-limit-source",
+      tag: WS_METHODS.usageLimitSourceReauth,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
+      },
+    }),
     refreshProviders: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-providers",
       tag: WS_METHODS.serverRefreshProviders,

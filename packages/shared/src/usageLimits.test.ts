@@ -2196,4 +2196,56 @@ describe("collectHttpQuotaPools", () => {
       "Qwen · Token Plan（需要重新登录 qianwen CLI）",
     ]);
   });
+
+  it("keeps HTTP quota accounts that require reauth as their own card instead of a notice", () => {
+    const qwenInstance = provider({
+      instanceId: ProviderInstanceId.make("acpRegistry_qwen_code"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "Qwen Code",
+    });
+    const sourceId = UsageLimitSourceId.make("http-qwen");
+    const presentations = new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [qwenInstance],
+            usageLimitSources: [
+              {
+                id: sourceId,
+                kind: "http" as const,
+                label: "Qwen Code",
+                checkedAt: "2026-09-03T12:00:00.000Z",
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "qwen",
+                    label: "Qwen · Token Plan",
+                    providerInstanceId: ProviderInstanceId.make("acpRegistry_qwen_code"),
+                    windows: [],
+                    reauth: { reason: "Sign in again to refresh" },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const pools = collectHttpQuotaPools(presentations, now);
+    expect(pools).toHaveLength(1);
+    expect(pools[0]).toMatchObject({
+      label: "Qwen Code",
+      pool: { driver: "qwen", windows: [] },
+      reauth: {
+        environmentId: EnvironmentId.make("local"),
+        sourceId,
+        accountId: "qwen",
+        reason: "Sign in again to refresh",
+      },
+    });
+    expect(collectLimitNotices(presentations)).toEqual([]);
+  });
 });
