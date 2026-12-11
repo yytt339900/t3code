@@ -87,6 +87,7 @@ type ModelPickerItem = {
   badge?: "new";
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
+  accountPoolKey: string;
   instanceDisplayName: string;
   instanceAccentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
@@ -569,9 +570,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
   const visiblePoolEntries = instanceEntries.filter(isProviderInstancePickerVisible);
-  const pooledGroupByDriver = (() => {
+  const pooledGroupByKey = (() => {
     const groups = new Map<
-      ProviderDriverKind,
+      string,
       {
         readonly members: ReadonlyArray<ProviderInstanceEntry>;
         readonly representative: ProviderInstanceEntry;
@@ -580,18 +581,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (!poolPickerActive) {
       return groups;
     }
-    const byDriver = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();
+    const byPool = new Map<string, ProviderInstanceEntry[]>();
     for (const entry of visiblePoolEntries) {
-      const existing = byDriver.get(entry.driverKind);
+      const existing = byPool.get(entry.accountPoolKey);
       if (existing) {
         existing.push(entry);
       } else {
-        byDriver.set(entry.driverKind, [entry]);
+        byPool.set(entry.accountPoolKey, [entry]);
       }
     }
-    for (const [driverKind, members] of byDriver) {
+    for (const [poolKey, members] of byPool) {
       if (members.length < 2) continue;
-      const pinnedId = accountPoolPinnedInstances[driverKind];
+      const pinnedId = accountPoolPinnedInstances[poolKey];
       const representative =
         (pinnedId !== undefined
           ? members.find((entry) => entry.instanceId === pinnedId)
@@ -599,7 +600,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         members.find((entry) => entry.instanceId === props.activeInstanceId) ??
         members.find(isProviderInstancePickerReady) ??
         members[0]!;
-      groups.set(driverKind, { members, representative });
+      groups.set(poolKey, { members, representative });
     }
     return groups;
   })();
@@ -632,7 +633,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const flatModels = (() => {
     const out: ModelPickerItem[] = [];
     const seenKeys = new Set<string>();
-    const seenPooledDriverModels = new Set<string>();
+    const seenPooledModels = new Set<string>();
     // Process representative instances first so shared pooled models bind to them.
     const orderedInstances = [...modelOptionsByInstance.entries()].toSorted(
       ([leftId], [rightId]) => {
@@ -640,10 +641,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         const rightEntry = entryByInstanceId.get(rightId);
         const leftIsRep =
           leftEntry !== undefined &&
-          pooledGroupByDriver.get(leftEntry.driverKind)?.representative.instanceId === leftId;
+          pooledGroupByKey.get(leftEntry.accountPoolKey)?.representative.instanceId === leftId;
         const rightIsRep =
           rightEntry !== undefined &&
-          pooledGroupByDriver.get(rightEntry.driverKind)?.representative.instanceId === rightId;
+          pooledGroupByKey.get(rightEntry.accountPoolKey)?.representative.instanceId === rightId;
         if (leftIsRep === rightIsRep) return 0;
         return leftIsRep ? -1 : 1;
       },
@@ -653,13 +654,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       if (!entry) {
         continue;
       }
-      const isPooledDriver = pooledGroupByDriver.has(entry.driverKind);
+      const isPooled = pooledGroupByKey.has(entry.accountPoolKey);
       for (const model of models) {
         const key = modelPickerModelKey(instanceId, model.slug);
-        const pooledKey = `${entry.driverKind}:${model.slug}`;
+        const pooledKey = `${entry.accountPoolKey}:${model.slug}`;
         if (
           seenKeys.has(key) ||
-          (isPooledDriver && seenPooledDriverModels.has(pooledKey)) ||
+          (isPooled && seenPooledModels.has(pooledKey)) ||
           !shouldIncludeModelPickerOption({
             entry,
             option: model,
@@ -670,8 +671,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           continue;
         }
         seenKeys.add(key);
-        if (isPooledDriver) {
-          seenPooledDriverModels.add(pooledKey);
+        if (isPooled) {
+          seenPooledModels.add(pooledKey);
         }
         out.push({
           slug: model.slug,
@@ -683,6 +684,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           ...(model.isUnavailable ? { isUnavailable: true } : {}),
           instanceId,
           driverKind: entry.driverKind,
+          accountPoolKey: entry.accountPoolKey,
           instanceDisplayName: entry.displayName,
           ...(entry.accentColor ? { instanceAccentColor: entry.accentColor } : {}),
           ...(entry.acpRegistryAgentId ? { acpRegistryAgentId: entry.acpRegistryAgentId } : {}),
@@ -750,18 +752,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       if (!poolPickerActive) {
         return rawEnabledEntries;
       }
-      const seenDrivers = new Set<ProviderDriverKind>();
+      const seenPools = new Set<string>();
       const collapsed: ProviderInstanceEntry[] = [];
       for (const entry of rawEnabledEntries) {
-        const group = pooledGroupByDriver.get(entry.driverKind);
+        const group = pooledGroupByKey.get(entry.accountPoolKey);
         if (group === undefined) {
           collapsed.push(entry);
           continue;
         }
-        if (seenDrivers.has(entry.driverKind)) {
+        if (seenPools.has(entry.accountPoolKey)) {
           continue;
         }
-        seenDrivers.add(entry.driverKind);
+        seenPools.add(entry.accountPoolKey);
         collapsed.push(group.representative);
       }
       return collapsed;
@@ -786,7 +788,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const entry = entryByInstanceId.get(selectedInstanceId);
     if (!entry) return selectedInstanceId;
-    const group = pooledGroupByDriver.get(entry.driverKind);
+    const group = pooledGroupByKey.get(entry.accountPoolKey);
     return group ? group.representative.instanceId : selectedInstanceId;
   })();
   const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
@@ -813,26 +815,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       effectiveSelectedInstanceId === "favorites"
         ? undefined
         : entryByInstanceId.get(effectiveSelectedInstanceId);
-    const selectedPooledDriver =
+    const selectedPoolKey =
       poolPickerActive &&
       selectedTabEntry !== undefined &&
-      pooledGroupByDriver.has(selectedTabEntry.driverKind)
-        ? selectedTabEntry.driverKind
+      pooledGroupByKey.has(selectedTabEntry.accountPoolKey)
+        ? selectedTabEntry.accountPoolKey
         : null;
 
     if (lockedProvider !== null) {
       result = result.filter((m) => matchesLockedProvider(m));
       if (effectiveSelectedInstanceId === "favorites") {
         result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-      } else if (selectedPooledDriver !== null) {
-        result = result.filter((m) => m.driverKind === selectedPooledDriver);
+      } else if (selectedPoolKey !== null) {
+        result = result.filter((m) => m.accountPoolKey === selectedPoolKey);
       } else {
         result = result.filter((m) => m.instanceId === effectiveSelectedInstanceId);
       }
     } else if (effectiveSelectedInstanceId === "favorites") {
       result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-    } else if (selectedPooledDriver !== null) {
-      result = result.filter((m) => m.driverKind === selectedPooledDriver);
+    } else if (selectedPoolKey !== null) {
+      result = result.filter((m) => m.accountPoolKey === selectedPoolKey);
     } else {
       result = result.filter((m) => m.instanceId === effectiveSelectedInstanceId);
     }
@@ -1001,9 +1003,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     instanceEntries
       .filter((entry) => {
         if (poolPickerActive) {
-          const group = pooledGroupByDriver.get(entry.driverKind);
+          const group = pooledGroupByKey.get(entry.accountPoolKey);
           if (group !== undefined) {
-            return accountPoolPinnedInstances[entry.driverKind] !== undefined;
+            return accountPoolPinnedInstances[entry.accountPoolKey] !== undefined;
           }
         }
         return shouldShowInstanceBadge(entry, badgeBasisEntries);
@@ -1381,11 +1383,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               if (!poolPickerActive || isSearching || selectedEntry === undefined) {
                 return null;
               }
-              const group = pooledGroupByDriver.get(selectedEntry.driverKind);
+              const group = pooledGroupByKey.get(selectedEntry.accountPoolKey);
               if (group === undefined || group.members.length < 2) {
                 return null;
               }
-              const pinnedInstanceId = accountPoolPinnedInstances[selectedEntry.driverKind];
+              const pinnedInstanceId = accountPoolPinnedInstances[selectedEntry.accountPoolKey];
               const pinnedMember =
                 pinnedInstanceId !== undefined
                   ? group.members.find((member) => member.instanceId === pinnedInstanceId)
@@ -1406,7 +1408,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       if (typeof nextValue !== "string") return;
                       if (nextValue === "__auto__") {
                         void updateEnvironmentSettings({
-                          accountPoolPinnedInstances: { [selectedEntry.driverKind]: null },
+                          accountPoolPinnedInstances: { [selectedEntry.accountPoolKey]: null },
                         });
                         return;
                       }
@@ -1416,11 +1418,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       if (!targetMember) return;
                       void updateEnvironmentSettings({
                         accountPoolPinnedInstances: {
-                          [selectedEntry.driverKind]: targetMember.instanceId,
+                          [selectedEntry.accountPoolKey]: targetMember.instanceId,
                         },
                       });
                       setSelectedInstanceId(targetMember.instanceId);
-                      if (activeEntry?.driverKind === selectedEntry.driverKind && activeModelSlug) {
+                      if (
+                        activeEntry?.accountPoolKey === selectedEntry.accountPoolKey &&
+                        activeModelSlug
+                      ) {
                         handleModelSelect(activeModelSlug, targetMember.instanceId);
                       }
                     }}

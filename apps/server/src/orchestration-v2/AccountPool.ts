@@ -1,5 +1,6 @@
 import type { AccountPoolStrategy, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
 
+import { accountPoolKey } from "@t3tools/shared/accountPool";
 import { applicableUsageWindows, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 export type { AccountPoolStrategy };
@@ -65,7 +66,7 @@ export function isAccountInCooldown(
   return expiresAtMs !== undefined && expiresAtMs > nowMs;
 }
 
-function providerSupportsModel(provider: ServerProvider, model: string): boolean {
+export function providerSupportsModel(provider: ServerProvider, model: string): boolean {
   return provider.models.some(
     (entry) => entry.slug === model || (entry.aliases?.includes(model) ?? false),
   );
@@ -251,12 +252,13 @@ function collectEligibleCandidates(
 
   const excluded = new Set<string>(input.excludeInstanceIds ?? []);
   const cooldowns = input.cooldowns ?? sharedAccountCooldowns;
+  const poolKey = accountPoolKey(requested);
 
   const subscriptions: ServerProvider[] = [];
   const credits: ServerProvider[] = [];
   for (const provider of input.providers) {
     if (
-      provider.driver !== requested.driver ||
+      accountPoolKey(provider) !== poolKey ||
       !provider.enabled ||
       provider.status !== "ready" ||
       excluded.has(provider.instanceId) ||
@@ -314,7 +316,8 @@ export interface SelectBestPooledInstanceInput {
 }
 
 /**
- * Selects the optimal same-driver provider instance for a new thread, subagent, or failover.
+ * Selects the optimal provider instance in the requested one's account pool for a new thread,
+ * subagent, or failover.
  * Codex candidates with usable credit are considered after subscription quota.
  */
 export function selectBestPooledInstance(
@@ -353,7 +356,7 @@ export function selectBestPooledInstance(
 }
 
 /**
- * Turn-boundary routing for an existing thread across all multi-account drivers.
+ * Turn-boundary routing for an existing thread across its account pool.
  * Preserves prompt cache on the current account unless it becomes ineligible or hits the active
  * strategy's rebalance / low-water threshold.
  */

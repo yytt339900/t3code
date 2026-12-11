@@ -1,10 +1,12 @@
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
   MessageId,
+  IsoDateTime,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ProviderThread,
   ProviderThreadId,
   ProviderDriverKind,
@@ -14,6 +16,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -30,6 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -1428,3 +1432,123 @@ it.effect(
       }).pipe(Effect.provide(layerTest));
     }),
 );
+
+describe("account pool pins", () => {
+  const projectId = ProjectId.make("project:thread-management:pin");
+  const driver = ProviderDriverKind.make("acpRegistry");
+  const instance = (id: string) => ProviderInstanceId.make(id);
+  const provider = (id: string, accountPoolKey: string, models: ReadonlyArray<string>) =>
+    ({
+      instanceId: instance(id),
+      driver,
+      accountPoolKey,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: IsoDateTime.make("2026-12-11T00:00:00.000Z"),
+      models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+      slashCommands: [],
+      skills: [],
+    }) satisfies ServerProvider;
+
+  // Returns the instance a new thread reaches the orchestrator on.
+  const routedInstance = (input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly pins: Record<string, ProviderInstanceId>;
+    readonly requested: ProviderInstanceId;
+    readonly model: string;
+  }) => {
+    const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return { sequence: 1, storedEvents: [] } as never;
+            }),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(input.providers),
+        }),
+      ),
+      Layer.provide(
+        ServerSettings.layerTest({
+          accountPoolEnabled: true,
+          accountPoolPinnedInstances: input.pins,
+          providerInstances: Object.fromEntries(
+            input.providers.map((entry) => [entry.instanceId, { driver, enabled: true }]),
+          ),
+        }),
+      ),
+      Layer.provideMerge(layerReceiptsTest),
+    );
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* threads.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:thread-management:pin"),
+        threadId: ThreadId.make("thread:thread-management:pin"),
+        projectId,
+        title: "Pinned",
+        modelSelection: { instanceId: input.requested, model: input.model },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const [command] = dispatched;
+      return command?.type === "thread.create" ? command.modelSelection.instanceId : undefined;
+    }).pipe(Effect.provide(layerTest));
+  };
+
+  it.effect("ignores a pin an earlier version recorded for the whole driver", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* routedInstance({
+          providers: [
+            provider("zcode", "acpRegistry:instance:zcode", ["glm"]),
+            provider("qwen", "acpRegistry:agent:qwen-code", ["qwen-max"]),
+          ],
+          pins: { acpRegistry: instance("zcode") },
+          requested: instance("qwen"),
+          model: "qwen-max",
+        }),
+      ).toBe(instance("qwen"));
+    }),
+  );
+
+  it.effect("moves a request onto the pinned account only when that account serves the model", () =>
+    Effect.gen(function* () {
+      // Without a pin the pool would keep the first account; the pin points at the second.
+      const providers = [
+        provider("qwen-a", "acpRegistry:agent:qwen-code", ["qwen-flash", "qwen-max"]),
+        provider("qwen-b", "acpRegistry:agent:qwen-code", ["qwen-flash"]),
+      ];
+      const pins = { "acpRegistry:agent:qwen-code": instance("qwen-b") };
+      expect(
+        yield* routedInstance({
+          providers,
+          pins,
+          requested: instance("qwen-a"),
+          model: "qwen-flash",
+        }),
+      ).toBe(instance("qwen-b"));
+      expect(
+        yield* routedInstance({
+          providers,
+          pins,
+          requested: instance("qwen-a"),
+          model: "qwen-max",
+        }),
+      ).toBe(instance("qwen-a"));
+    }),
+  );
+});

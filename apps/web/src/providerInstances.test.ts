@@ -651,3 +651,26 @@ describe("provider icon metadata", () => {
     expect(restoredEntry?.enabled).toBe(true);
   });
 });
+
+describe("accountPoolKey on provider instance entries", () => {
+  it("defaults to the driver and follows the key a driver declares", () => {
+    const [codex, zcode, qwen] = deriveProviderInstanceEntries([
+      provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
+      {
+        ...provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId: "zcode" }),
+        accountPoolKey: "acpRegistry:instance:zcode",
+      },
+      {
+        ...provider({
+          provider: ProviderDriverKind.make("acpRegistry"),
+          instanceId: "acpRegistry_qwen_code",
+        }),
+        accountPoolKey: "acpRegistry:agent:qwen-code",
+      },
+    ]);
+
+    expect(codex?.accountPoolKey).toBe("codex");
+    expect(zcode?.accountPoolKey).toBe("acpRegistry:instance:zcode");
+    expect(qwen?.accountPoolKey).not.toBe(zcode?.accountPoolKey);
+  });
+});

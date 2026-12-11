@@ -189,7 +189,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isActiveDriverPooledAuto =
     accountPoolEnabled &&
     activeEntry !== null &&
-    accountPoolPinnedInstances[activeEntry.driverKind] === undefined;
+    accountPoolPinnedInstances[activeEntry.accountPoolKey] === undefined;
   const showInstanceBadge =
     activeEntry !== null &&
     !isActiveDriverPooledAuto &&

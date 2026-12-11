@@ -50,8 +50,13 @@ import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2Pend
 import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { accountPoolKey } from "@t3tools/shared/accountPool";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { reserveDelegatedInstance, selectBestPooledInstance } from "./AccountPool.ts";
+import {
+  providerSupportsModel,
+  reserveDelegatedInstance,
+  selectBestPooledInstance,
+} from "./AccountPool.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -911,12 +916,12 @@ const make = Effect.gen(function* () {
       const pinnedInstanceId =
         requestedProvider === undefined
           ? undefined
-          : current.accountPoolPinnedInstances[requestedProvider.driver];
-      if (pinnedInstanceId !== undefined) {
+          : current.accountPoolPinnedInstances[accountPoolKey(requestedProvider)];
+      if (requestedProvider !== undefined && pinnedInstanceId !== undefined) {
         const pinnedProvider = enabledProviders.find(
           (provider) =>
             provider.instanceId === pinnedInstanceId &&
-            provider.driver === requestedProvider?.driver &&
+            accountPoolKey(provider) === accountPoolKey(requestedProvider) &&
             provider.enabled &&
             provider.status === "ready",
         );
@@ -924,16 +929,19 @@ const make = Effect.gen(function* () {
           if (pinnedInstanceId === command.modelSelection.instanceId) {
             return unrouted;
           }
-          return {
-            command: {
-              ...command,
-              modelSelection: {
-                ...command.modelSelection,
-                instanceId: pinnedInstanceId,
+          // A pinned account that cannot serve the model leaves the request to the pool.
+          if (providerSupportsModel(pinnedProvider, command.modelSelection.model)) {
+            return {
+              command: {
+                ...command,
+                modelSelection: {
+                  ...command.modelSelection,
+                  instanceId: pinnedInstanceId,
+                },
               },
-            },
-            release: () => undefined,
-          };
+              release: () => undefined,
+            };
+          }
         }
       }
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);

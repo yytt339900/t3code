@@ -89,6 +89,7 @@ import {
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { accountPoolKey } from "@t3tools/shared/accountPool";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -1798,7 +1799,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const requested = providers.find((provider) => provider.instanceId === selection.instanceId);
     if (
       requested === undefined ||
-      settings.accountPoolPinnedInstances[requested.driver] !== undefined
+      settings.accountPoolPinnedInstances[accountPoolKey(requested)] !== undefined
     ) {
       return selection;
     }

@@ -15,6 +15,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
+import { accountPoolKey } from "@t3tools/shared/accountPool";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
@@ -78,17 +79,20 @@ export function ThreadDetailsUsage({
     useEnvironmentAccountPoolSettings(environmentId);
   if (providerInstanceId === null) return null;
   const activeProvider = providers.find((provider) => provider.instanceId === providerInstanceId);
-  const sameDriverProviders =
+  const poolProviders =
     accountPoolEnabled && activeProvider
       ? providers.filter(
-          (provider) => provider.driver === activeProvider.driver && provider.enabled,
+          (provider) =>
+            accountPoolKey(provider) === accountPoolKey(activeProvider) && provider.enabled,
         )
       : [];
-  const pooled = sameDriverProviders.length >= 2;
+  const pooled = poolProviders.length >= 2;
   const pinnedId =
-    accountPoolEnabled && activeProvider ? accountPoolPinnedInstances[activeProvider.driver] : null;
+    accountPoolEnabled && activeProvider
+      ? accountPoolPinnedInstances[accountPoolKey(activeProvider)]
+      : null;
   const accounts = pooled
-    ? sameDriverProviders.map((provider) => ({ instanceId: provider.instanceId, provider }))
+    ? poolProviders.map((provider) => ({ instanceId: provider.instanceId, provider }))
     : [{ instanceId: providerInstanceId, provider: activeProvider }];
   const entries = accounts
     .map(({ instanceId, provider }) => ({

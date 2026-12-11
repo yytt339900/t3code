@@ -262,6 +262,19 @@ function acpRegistrySnapshotReadiness(
   }
 }
 
+/**
+ * One driver hosts unrelated vendors, so only instances of the same registry agent are
+ * interchangeable accounts. A local command has no identity to match and stands alone.
+ */
+export function acpRegistryAccountPoolKey(
+  settings: Pick<AcpRegistrySettings, "source" | "agentId">,
+  instanceId: ProviderInstance["instanceId"],
+): string {
+  return settings.source === "registry" && settings.agentId.length > 0
+    ? `${DRIVER_KIND}:agent:${settings.agentId}`
+    : `${DRIVER_KIND}:instance:${instanceId}`;
+}
+
 interface SnapshotIdentity {
   readonly instanceId: ProviderInstance["instanceId"];
   readonly displayName: string | undefined;
@@ -295,6 +308,7 @@ function baseSnapshot(
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     ...(iconUrl ? { iconUrl } : {}),
     continuation: { groupKey: input.continuationKey },
+    accountPoolKey: acpRegistryAccountPoolKey(input.settings, input.instanceId),
     enabled: input.settings.enabled,
     installed: input.installed,
     version: input.version,

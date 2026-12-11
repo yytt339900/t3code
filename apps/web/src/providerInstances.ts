@@ -1,4 +1,5 @@
 import { pipe } from "effect/Function";
+import { accountPoolKey } from "@t3tools/shared/accountPool";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
@@ -29,6 +30,7 @@ export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
 export interface ProviderInstanceEntry {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
+  readonly accountPoolKey: string;
   readonly displayName: string;
   readonly accentColor?: string | undefined;
   readonly acpRegistryAgentId?: string | undefined;
@@ -96,6 +98,7 @@ export function deriveProviderInstanceEntries(
     return {
       instanceId,
       driverKind,
+      accountPoolKey: accountPoolKey(snapshot),
       displayName: resolveProviderInstanceDisplayName(snapshot),
       accentColor: normalizeProviderAccentColor(snapshot.accentColor),
       ...(driverKind === "acpRegistry" && snapshot.iconUrl

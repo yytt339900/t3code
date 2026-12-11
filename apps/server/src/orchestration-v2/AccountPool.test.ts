@@ -24,6 +24,7 @@ const NOW_MS = Date.parse("2026-12-01T12:00:00.000Z");
 function makeProvider(input: {
   instanceId: string;
   driver?: string;
+  accountPoolKey?: string;
   enabled?: boolean;
   status?: ServerProvider["status"];
   models?: ReadonlyArray<string>;
@@ -34,6 +35,7 @@ function makeProvider(input: {
   return {
     instanceId: ProviderInstanceId.make(input.instanceId),
     driver: ProviderDriverKind.make(input.driver ?? "claudeAgent"),
+    ...(input.accountPoolKey === undefined ? {} : { accountPoolKey: input.accountPoolKey }),
     enabled: input.enabled ?? true,
     installed: true,
     version: "1.0.0",
@@ -640,6 +642,66 @@ describe("AccountPool", () => {
     });
 
     expect(selected).toBeNull();
+  });
+
+  it.each(["balanced", "drain_first"] as const)(
+    "never moves work between providers in different account pools, even on a shared model slug (%s)",
+    (strategy) => {
+      // ZCode and Qwen share the acpRegistry driver; "default" is the slug every ACP agent falls back to.
+      const zcode = makeProvider({
+        instanceId: "zcode",
+        driver: "acpRegistry",
+        accountPoolKey: "acpRegistry:instance:zcode",
+        models: ["default"],
+        windows: [makeWindow({ id: "session", kind: "session", usedPercent: 97 })],
+      });
+      const qwen = makeProvider({
+        instanceId: "acpRegistry_qwen_code",
+        driver: "acpRegistry",
+        accountPoolKey: "acpRegistry:agent:qwen-code",
+        models: ["default"],
+        windows: [makeWindow({ id: "session", kind: "session", usedPercent: 0 })],
+      });
+      const input = {
+        providers: [zcode, qwen],
+        requestedInstanceId: zcode.instanceId,
+        model: "default",
+        strategy,
+        nowMs: NOW_MS,
+      };
+      expect(selectPooledTurnInstance(input)).toBe(zcode.instanceId);
+      expect(selectBestPooledInstance({ ...input, switchMargin: 0 })).toBe(zcode.instanceId);
+      expect(
+        selectBestPooledInstance({
+          ...input,
+          excludeInstanceIds: [zcode.instanceId],
+          switchMargin: 0,
+        }),
+      ).toBeNull();
+    },
+  );
+
+  it("pools instances that declare the same account pool key", () => {
+    const account = (instanceId: string, usedPercent: number) =>
+      makeProvider({
+        instanceId,
+        driver: "acpRegistry",
+        accountPoolKey: "acpRegistry:agent:qwen-code",
+        models: ["qwen4-max(openai)"],
+        windows: [makeWindow({ id: "session", kind: "session", usedPercent })],
+      });
+    const worn = account("qwen-a", 97);
+    const fresh = account("qwen-b", 0);
+
+    expect(
+      selectPooledTurnInstance({
+        providers: [worn, fresh],
+        requestedInstanceId: worn.instanceId,
+        model: "qwen4-max(openai)",
+        strategy: "drain_first",
+        nowMs: NOW_MS,
+      }),
+    ).toBe(fresh.instanceId);
   });
 
   it("ignores windows whose resetsAt is already in the past and ignores other drivers", () => {

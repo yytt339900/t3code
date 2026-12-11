@@ -27,6 +27,7 @@ import * as Stream from "effect/Stream";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
+  acpRegistryAccountPoolKey,
   AcpRegistryDriver,
   applyAcpRegistryAvailableCommands,
   applyAcpRegistryLiveConfiguration,
@@ -1734,5 +1735,31 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         "id-b",
       ),
     ).toBe(false);
+  });
+});
+
+describe("acpRegistryAccountPoolKey", () => {
+  const settings = (config: { source: "registry" | "local"; agentId: string }) => config;
+  const zcode = ProviderInstanceId.make("zcode");
+  const qwenA = ProviderInstanceId.make("acpRegistry_qwen_code");
+  const qwenB = ProviderInstanceId.make("acpRegistry_qwen_code_2");
+
+  it("pools instances of the same registry agent and nothing else", () => {
+    const qwen = settings({ source: "registry", agentId: "qwen-code" });
+    expect(acpRegistryAccountPoolKey(qwen, qwenA)).toBe(acpRegistryAccountPoolKey(qwen, qwenB));
+    expect(acpRegistryAccountPoolKey(qwen, qwenA)).not.toBe(
+      acpRegistryAccountPoolKey(settings({ source: "registry", agentId: "kimi" }), qwenB),
+    );
+  });
+
+  it("keeps a local command or an unconfigured agent in a pool of its own", () => {
+    const local = settings({ source: "local", agentId: "qwen-code" });
+    expect(acpRegistryAccountPoolKey(local, zcode)).not.toBe(
+      acpRegistryAccountPoolKey(local, qwenA),
+    );
+    const unconfigured = settings({ source: "registry", agentId: "" });
+    expect(acpRegistryAccountPoolKey(unconfigured, qwenA)).not.toBe(
+      acpRegistryAccountPoolKey(unconfigured, qwenB),
+    );
   });
 });
