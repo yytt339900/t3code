@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { usageLimitLedger } from "./usageLimitLedger.ts";
 import {
   type LimitAccount,
   collectHttpQuotaPools,
@@ -278,10 +277,6 @@ describe("pools", () => {
       ["Desktop", 55],
       ["Laptop", 40],
     ]);
-    const ledger = usageLimitLedger(collectLimitPools(accounts, now)[0]!, now);
-    expect(ledger.rows).toHaveLength(1);
-    expect(ledger.columns[0]?.remaining).toBe(45);
-    expect(ledger.columns[0]?.steps).toHaveLength(1);
   });
 
   it("merges OpenCode Go limits from machines with the same API key", () => {
@@ -836,7 +831,6 @@ describe("pools", () => {
     // The expired plan stays visible without changing the 20:1 split between current plans.
     expect(pooledWeekly?.members).toHaveLength(3);
     expect(pooledWeekly?.remainingPercent).toBe(5);
-    expect(usageLimitLedger(pool!, now).columns[0]).toMatchObject({ current: 2, remaining: 5 });
     expect(
       pooledWeekly?.resets.map(({ member, restoresPercent }) => [
         member.account.email,
@@ -1061,32 +1055,6 @@ describe("pooled account columns", () => {
     },
   );
 
-  it("separates spent and locked balances when the week unlocks before the session refills", () => {
-    const paused = account("paused", [
-      { ...window, usedPercent: 30, resetsAt: "2026-09-03T15:00:00Z" },
-      { ...weekly, usedPercent: 100 },
-    ]);
-    const other = account("ready", [
-      { ...window, usedPercent: 50, resetsAt: "2026-09-03T16:00:00Z" },
-      { ...weekly, usedPercent: 25, resetsAt: "2026-09-05T00:00:00Z" },
-    ]);
-    const pool = collectLimitPools([paused, other], now)[0]!;
-    const ledger = usageLimitLedger(pool, now);
-    expect(ledger.ready).toBe(1);
-    expect(ledger.rows.find((row) => row.account.key === "paused")?.cells[0]).toMatchObject({
-      remaining: 70,
-      locked: true,
-      unlock: Date.parse(weekly.resetsAt),
-    });
-    const session = ledger.columns[0]!;
-    expect(session).toMatchObject({ remaining: 25, locked: 35, used: 40 });
-    expect(session.steps.map((step) => [step.after, step.used, step.ready])).toEqual([
-      [60, 40, 2],
-      [75, 25, 2],
-      [100, 0, 2],
-    ]);
-  });
-
   it("excludes weekly-blocked sessions from the pool without changing snapshots or model allowances", () => {
     const blocked = account("blocked", [
       window,
@@ -1169,9 +1137,6 @@ describe("pooled account columns", () => {
       `${secondId}-5h`,
       `${secondId}-weekly`,
     ]);
-    const ledger = usageLimitLedger(pool!, now);
-    expect(ledger.ready).toBe(1);
-    expect(ledger.columns.map((column) => column.ready)).toEqual([0, 0, 1, 1]);
 
     const agyInstance = provider({
       driver: antigravity,

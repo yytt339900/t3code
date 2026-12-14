@@ -856,7 +856,7 @@ function buildLimitPool(
   return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
 }
 
-export function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
+function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {
   readonly rank: number;
   readonly key: string;
 } {
@@ -958,7 +958,7 @@ function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["ki
 }
 
 /** Compare plans only when all contributing readings have a known capacity. */
-export function limitPlanWeights(
+function limitPlanWeights(
   accounts: readonly LimitAccount[],
   kind: ServerProviderUsageWindow["kind"],
 ) {
@@ -1136,13 +1136,13 @@ export function usageLimitDisplayPercent(remaining: number, showUsed: boolean): 
   return showUsed ? 100 - remaining : remaining;
 }
 
-export function resetMillis(window: ServerProviderUsageWindow): number | null {
+function resetMillis(window: ServerProviderUsageWindow): number | null {
   if (window.resetsAt === undefined) return null;
   const at = Date.parse(window.resetsAt);
   return Number.isFinite(at) ? at : null;
 }
 
-export function usageWindowExpired(window: ServerProviderUsageWindow, cutoff: number) {
+function usageWindowExpired(window: ServerProviderUsageWindow, cutoff: number) {
   const at = resetMillis(window);
   return at !== null && at <= cutoff;
 }
