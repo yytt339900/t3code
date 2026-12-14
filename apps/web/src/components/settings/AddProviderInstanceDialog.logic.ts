@@ -15,7 +15,7 @@ export const ADD_PROVIDER_WIZARD_STEPS = [
   IDENTITY_STEP_LABEL,
   msg({ context: "wizard step" })`Config`,
 ] as const;
-export const ACP_REGISTRY_WIZARD_STEPS = [
+export const SIGN_IN_WIZARD_STEPS = [
   PROVIDER_STEP,
   IDENTITY_STEP_LABEL,
   msg({ context: "wizard step" })`Sign in`,
@@ -34,7 +34,7 @@ const EMPTY_PROVIDER_IDENTITY_DRAFT: ProviderIdentityDraft = {
   instanceIdOverride: null,
 };
 
-export function getProviderIdentityDraft(
+function getProviderIdentityDraft(
   drafts: Readonly<Record<string, ProviderIdentityDraft>>,
   driver: string,
 ): ProviderIdentityDraft {
@@ -116,7 +116,7 @@ export function resolveAcpRegistryWizardNavigation(
     readonly selectionError: string | null;
   },
 ): WizardNavigation {
-  return resolveWizardNavigation(currentStep, requestedStep, ACP_REGISTRY_WIZARD_STEPS.length, {
+  return resolveWizardNavigation(currentStep, requestedStep, SIGN_IN_WIZARD_STEPS.length, {
     instanceIdError: validation.instanceIdError,
     identityStep: ACP_REGISTRY_IDENTITY_STEP,
     prerequisite: { step: 0, error: validation.selectionError },

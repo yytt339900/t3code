@@ -7,13 +7,14 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  ProviderAuthInteraction,
   ProviderAuthRespondInput,
   ProviderAuthResponse,
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -28,6 +29,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
@@ -37,12 +39,14 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
+  autoStartClaude = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
+  readonly autoStartClaude?: boolean;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -58,9 +62,13 @@ export function ProviderAuthenticationSection({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const startedAutomatically = useRef(false);
+  const [browserFlow, setBrowserFlow] = useState<string | null>(null);
+  const openedFlow = useRef<string | null>(null);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
+  const isClaude = provider.driver === "claudeAgent";
   const interaction = auth?.interaction;
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
@@ -102,7 +110,12 @@ export function ProviderAuthenticationSection({
           : usesCredentials
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
-  const statusMessage = auth?.phase === "failed" ? auth.message : null;
+  const statusMessage =
+    auth?.phase === "failed"
+      ? auth.message
+      : isClaude && !provider.installed
+        ? provider.message
+        : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
@@ -146,6 +159,23 @@ export function ProviderAuthenticationSection({
     );
   }
 
+  function signIn() {
+    return run(async () => {
+      const result = await start({
+        environmentId,
+        input: {
+          instanceId,
+          callbackMode: readProviderAuthCallbackMode(environmentId),
+          ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+            ? { methodId }
+            : {}),
+        },
+      });
+      if (isClaude && result._tag === "Success") setBrowserFlow(result.value.flowId);
+      return result;
+    });
+  }
+
   async function openBrowser() {
     if (!url || readOnly) return;
     if (!isWebUrl(url)) {
@@ -173,6 +203,38 @@ export function ProviderAuthenticationSection({
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
+
+  const readyToStart =
+    autoStartClaude &&
+    isClaude &&
+    !disabled &&
+    provider.enabled &&
+    provider.installed &&
+    !signedIn &&
+    auth?.phase === "idle" &&
+    provider.setup?.canAuthenticate === true;
+  const readyFlow =
+    browserFlow &&
+    auth?.flowId === browserFlow &&
+    interaction?.type === "browser" &&
+    !interaction.requiresConsent &&
+    url
+      ? browserFlow
+      : null;
+  const launchClaude = useEffectEvent((ready: boolean, flow: string | null) => {
+    if (ready && !startedAutomatically.current) {
+      startedAutomatically.current = true;
+      void signIn();
+    }
+    if (flow && openedFlow.current !== flow) {
+      openedFlow.current = flow;
+      void openBrowser();
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start the new instance's CLI when registered and open only the browser flow requested here
+  useEffect(() => {
+    launchClaude(readyToStart, readyFlow);
+  }, [readyToStart, readyFlow]);
 
   return (
     <SettingsRow
@@ -306,19 +368,7 @@ export function ProviderAuthenticationSection({
                 size="sm"
                 variant="outline"
                 disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                onClick={() =>
-                  void run(() =>
-                    start({
-                      environmentId,
-                      input: {
-                        instanceId,
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                      },
-                    }),
-                  )
-                }
+                onClick={() => void signIn()}
               >
                 {signedIn
                   ? gt`Change account`
@@ -428,39 +478,12 @@ export function ProviderAuthenticationSection({
             </div>
           ) : null}
           {interaction?.type === "credentials" ? (
-            <form
-              className="grid gap-2 py-2 text-sm leading-normal"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void send({ type: "credentials", values }).then((sent) => {
-                  if (sent) setDraft({ id: "", values: {} });
-                });
-              }}
-            >
-              {interaction.fields.map((field) => (
-                <label key={field.name} className="grid gap-1">
-                  {field.label}
-                  <Input
-                    size="sm"
-                    type={field.secret ? "password" : "text"}
-                    autoComplete="off"
-                    value={values[field.name] ?? ""}
-                    disabled={disabled}
-                    maxLength={16_384}
-                    onChange={(event) => updateDraft(field.name, event.target.value)}
-                  />
-                </label>
-              ))}
-              <Button
-                type="submit"
-                size="sm"
-                variant="outline"
-                className="w-fit"
-                disabled={disabled}
-              >
-                <T>Connect</T>
-              </Button>
-            </form>
+            <ProviderAuthCredentialsForm
+              key={draftId}
+              fields={interaction.fields}
+              disabled={disabled}
+              onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
+            />
           ) : null}
           {url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
             <form
@@ -479,11 +502,16 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                <T>If the final localhost page does not load, paste its full URL here.</T>
+                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
+                {provider.driver === "claudeAgent" ? (
+                  gt`Paste the code`
+                ) : (
+                  <T>If the final localhost page does not load, paste its full URL here.</T>
+                )}
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type="url"
+                  type={provider.driver === "claudeAgent" ? "password" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}
@@ -510,5 +538,56 @@ export function ProviderAuthenticationSection({
         </>
       ) : null}
     </SettingsRow>
+  );
+}
+
+type CredentialsInteraction = Extract<ProviderAuthInteraction, { type: "credentials" }>;
+
+/**
+ * The fields a provider asks for to sign in, such as an API key. Mount it with a key per
+ * interaction so a new request starts empty. `onSubmit` resolves true once the provider took
+ * the values, which clears the form.
+ */
+export function ProviderAuthCredentialsForm({
+  fields,
+  disabled,
+  submitLabel,
+  onSubmit,
+}: {
+  readonly fields: CredentialsInteraction["fields"];
+  readonly disabled: boolean;
+  // Defaults to Connect.
+  readonly submitLabel?: string;
+  readonly onSubmit: (values: Record<string, string>) => Promise<boolean>;
+}) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <form
+      className="grid gap-2 py-2 text-sm leading-normal"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSubmit(values).then((sent) => {
+          if (sent) setValues({});
+        });
+      }}
+    >
+      {fields.map((field) => (
+        <label key={field.name} className="grid gap-1">
+          {field.label}
+          <Input
+            size="sm"
+            type={field.secret ? "password" : "text"}
+            autoComplete="off"
+            value={values[field.name] ?? ""}
+            disabled={disabled}
+            maxLength={16_384}
+            onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+          />
+        </label>
+      ))}
+      <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={disabled}>
+        {submitLabel ?? <T>Connect</T>}
+      </Button>
+    </form>
   );
 }

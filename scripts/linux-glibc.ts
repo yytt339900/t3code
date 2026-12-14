@@ -1,11 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Runs in electron-builder's Node afterPack hook.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Runs in electron-builder's Node afterPack hook.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 // Both Linux release jobs build on Ubuntu 24.04; this is a build ceiling, not a distro support promise.
-const GLIBC_BUILD_CEILING = "2.39";
+// Allow local DIY builds on newer distros (e.g. Fedora 45) to override the ceiling via env var.
+const DEFAULT_GLIBC_BUILD_CEILING = "2.39";
+const getGlibcBuildCeiling = () =>
+  process.env.T3CODE_LINUX_GLIBC_CEILING?.trim() || DEFAULT_GLIBC_BUILD_CEILING;
 const readelf = NodeUtil.promisify(NodeChildProcess.execFile);
 
 function compareVersions(left: string, right: string): number {
@@ -68,11 +71,10 @@ export async function scanGlibcNeeds(appOutDir: string): Promise<{
           maxBuffer: 16 * 1024 * 1024,
         });
         if (stderr.trim()) throw new Error(stderr.trim());
+        const ceiling = getGlibcBuildCeiling();
         const required = parseGlibcNeeds(stdout);
-        if (required && compareVersions(required, GLIBC_BUILD_CEILING) > 0) {
-          throw new Error(
-            `requires GLIBC_${required}, exceeding build ceiling ${GLIBC_BUILD_CEILING}`,
-          );
+        if (required && compareVersions(required, ceiling) > 0) {
+          throw new Error(`requires GLIBC_${required}, exceeding build ceiling ${ceiling}`);
         }
         if (required && (!minimum || compareVersions(required, minimum) > 0)) minimum = required;
       } catch (cause) {
@@ -86,7 +88,7 @@ export async function scanGlibcNeeds(appOutDir: string): Promise<{
   await walk(appOutDir);
   if (elfCount === 0 || !minimum) throw new Error(`No glibc requirements found in ${appOutDir}`);
   console.log(
-    `[linux-glibc] ${elfCount} ELF files; requires glibc >= ${minimum}; build ceiling ${GLIBC_BUILD_CEILING}`,
+    `[linux-glibc] ${elfCount} ELF files; requires glibc >= ${minimum}; build ceiling ${getGlibcBuildCeiling()}`,
   );
   return { minimum, elfCount };
 }

@@ -7,6 +7,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { WizardFooter, WizardPanel } from "../ui/wizard";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
+import { ProviderSetupSection } from "./ProviderSetupSection";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 
@@ -14,11 +15,13 @@ export function ProviderWizardAuthenticationStep({
   environmentId,
   environmentLabel,
   instanceId,
+  autoStartClaude = false,
   onFinish,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
+  readonly autoStartClaude?: boolean;
   readonly onFinish: () => void;
 }) {
   const gt = useGT();
@@ -26,7 +29,7 @@ export function ProviderWizardAuthenticationStep({
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const provider = providers.find((candidate) => candidate.instanceId === instanceId);
   const query = useEnvironmentQuery(
-    serverEnvironment.providerAuthState({ environmentId, input: { instanceId } }),
+    provider ? serverEnvironment.providerAuthState({ environmentId, input: { instanceId } }) : null,
     useMessages(),
   );
   const auth = query.data;
@@ -36,17 +39,32 @@ export function ProviderWizardAuthenticationStep({
     provider?.auth.status === "authenticated" ||
     (provider?.auth.status === "unknown" && auth?.phase === "succeeded");
   const isDiscovering = !signedIn && !query.error && auth?.methods === undefined;
-  const canAuthenticate = (auth?.methods?.length ?? 0) > 0;
+  const canAuthenticate =
+    (auth?.methods?.length ?? 0) > 0 &&
+    (!autoStartClaude || provider?.setup?.canAuthenticate === true);
 
   return (
     <>
       <WizardPanel className="min-h-72">
         <SettingsGroup variant="plain">
-          {provider && (canAuthenticate || signedIn) ? (
+          {provider?.setup?.canInstall ? (
+            // Installs the provider's CLI first when it is missing, then signs in.
+            <ProviderSetupSection
+              environmentId={environmentId}
+              environmentLabel={environmentLabel}
+              instanceId={instanceId}
+              provider={provider}
+              enabled={provider.enabled}
+              readOnly={false}
+              onEnable={() => undefined}
+              displayName={provider.displayName ?? provider.driver}
+            />
+          ) : provider && (canAuthenticate || signedIn) ? (
             <ProviderAuthenticationSection
               environmentId={environmentId}
               environmentLabel={environmentLabel}
               instanceId={instanceId}
+              autoStartClaude={autoStartClaude}
               provider={{
                 ...provider,
                 setup: {

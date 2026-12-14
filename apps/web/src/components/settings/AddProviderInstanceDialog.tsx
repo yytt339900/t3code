@@ -16,6 +16,7 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
+  CLAUDE_ACCOUNT_HOME_PREFIX,
   ProviderInstanceId,
   ProviderDriverKind,
   type EnvironmentId,
@@ -29,12 +30,11 @@ import {
   usePersistEnvironmentProviderInstanceMutation,
 } from "../../hooks/useSettings";
 
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
-import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { Dialog } from "../ui/dialog";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -49,7 +49,7 @@ import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSe
 import { WizardPanel, WizardPopup, WizardHeader, WizardFooter } from "../ui/wizard";
 import {
   ADD_PROVIDER_WIZARD_STEPS,
-  ACP_REGISTRY_WIZARD_STEPS,
+  SIGN_IN_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
@@ -153,6 +153,8 @@ interface AddProviderInstanceDialogProps {
   readonly onCreated?: (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => void;
   /** Opens with "Show more" expanded, so the ACP Registry search is in view. */
   readonly showMoreProviders?: boolean;
+  /** False leaves out the link to connect a ChatGPT account, as the Welcome page does. */
+  readonly offerChatGptAccount?: boolean;
 }
 
 export function AddProviderInstanceDialog({
@@ -162,6 +164,7 @@ export function AddProviderInstanceDialog({
   onOpenChange,
   onCreated,
   showMoreProviders: initialShowMoreProviders = false,
+  offerChatGptAccount = true,
 }: AddProviderInstanceDialogProps) {
   const gt = useGT();
   const m = useMessages();
@@ -172,6 +175,7 @@ export function AddProviderInstanceDialog({
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
+  const [manualClaude, setManualClaude] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
   const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
@@ -207,8 +211,13 @@ export function AddProviderInstanceDialog({
     "claudeAgent",
     ...Object.keys(settings.providerInstances ?? {}),
   ]);
+  if (createdInstanceId) existingIds.delete(createdInstanceId);
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
+  // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
+  const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
+  const canAddClaudeAccount = driver === "claudeAgent" && !driverLocks?.configKeys.has("homePath");
+  const addingClaudeAccount = canAddClaudeAccount && !manualClaude;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
   const showRegistrySearch =
     !createdInstanceId &&
@@ -219,7 +228,9 @@ export function AddProviderInstanceDialog({
   const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
   const isPreparingRegistryAgent = registry.preparingId !== null;
   const defaultIdentity: ProviderIdentityDraft = {
-    label: driverOption.label,
+    label: addingClaudeAccount
+      ? deriveAvailableInstanceId(() => driver, "", existingIds).replace("claudeAgent_", "Claude ")
+      : driverOption.label,
     accentColor: "",
     instanceIdOverride: null,
   };
@@ -229,7 +240,7 @@ export function AddProviderInstanceDialog({
     deriveAvailableInstanceId(
       (candidateLabel) => {
         const fallback = isAcpRegistry ? `${driver}_custom` : driver;
-        if (candidateLabel === driverOption.label) return fallback;
+        if (candidateLabel === defaultIdentity.label) return fallback;
         return deriveInstanceId(driver, candidateLabel) || fallback;
       },
       label,
@@ -243,6 +254,7 @@ export function AddProviderInstanceDialog({
 
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
+  const signInAfterCreation = addingClaudeAccount || (isAcpRegistry && !isLocalAcp);
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
   const manualAgentId = typeof configDraft.agentId === "string" ? configDraft.agentId.trim() : "";
@@ -273,6 +285,7 @@ export function AddProviderInstanceDialog({
   };
   const selectDriver = (value: string) => {
     setDriver(ProviderDriverKind.make(value));
+    setManualClaude(false);
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
   };
@@ -288,7 +301,7 @@ export function AddProviderInstanceDialog({
     if (navigation.kind === "blocked") {
       setHasAttemptedSubmit(true);
     }
-    if (isAcpRegistry && !isLocalAcp && navigation.kind === "navigate" && navigation.step === 2) {
+    if (signInAfterCreation && navigation.kind === "navigate" && navigation.step === 2) {
       void handleSave();
       return;
     }
@@ -378,10 +391,8 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(false);
   };
 
-  // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
-  const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
-
-  const handleSave = async () => {
+  // `signIn` moves on to the new instance's sign-in instead of closing, as Sign in to Codex does.
+  const handleSave = async ({ signIn = false } = {}) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
@@ -390,7 +401,9 @@ export function AddProviderInstanceDialog({
     const config =
       driver === "codex"
         ? { ...configByDriver[driver], setupMode: "existing" }
-        : (configByDriver[driver] ?? {});
+        : addingClaudeAccount
+          ? { homePath: CLAUDE_ACCOUNT_HOME_PREFIX + randomUUID() }
+          : (configByDriver[driver] ?? {});
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
@@ -423,7 +436,7 @@ export function AddProviderInstanceDialog({
       return;
     }
     onCreated?.(brandedId, driver);
-    if (isAcpRegistry && !isLocalAcp) {
+    if (signIn || signInAfterCreation) {
       setCreatedInstanceId(brandedId);
       setIsSaving(false);
       setWizardStep(2);
@@ -440,7 +453,7 @@ export function AddProviderInstanceDialog({
     if (e.defaultPrevented || e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing) return;
     if (e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
-    if (isAcpRegistry) void handleSave();
+    if (isAcpRegistry || addingClaudeAccount) void handleSave();
     else navigateToStep(wizardStep + 1);
   };
 
@@ -460,9 +473,13 @@ export function AddProviderInstanceDialog({
         <WizardHeader
           title={gt`Add provider`}
           description={
-            <T>
-              Add an account or configure a provider on <Var>{environmentLabel}</Var>.
-            </T>
+            addingClaudeAccount && wizardStep > 0 ? (
+              gt`This account has its own Claude config folder. Choose the other account when signing in.`
+            ) : (
+              <T>
+                Add an account or configure a provider on <Var>{environmentLabel}</Var>.
+              </T>
+            )
           }
         >
           {isAcpRegistry ? (
@@ -470,7 +487,7 @@ export function AddProviderInstanceDialog({
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
               instanceIdError={instanceIdError}
-              steps={isLocalAcp ? LOCAL_ACP_WIZARD_STEPS : ACP_REGISTRY_WIZARD_STEPS}
+              steps={isLocalAcp ? LOCAL_ACP_WIZARD_STEPS : SIGN_IN_WIZARD_STEPS}
               disabled={isSaving || isPreparingRegistryAgent || createdInstanceId !== null}
               identityStep={1}
               prerequisite={{ step: 0, error: acpSelectionError }}
@@ -481,7 +498,8 @@ export function AddProviderInstanceDialog({
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
               instanceIdError={instanceIdError}
-              disabled={isSaving || isPreparingRegistryAgent}
+              steps={addingClaudeAccount ? SIGN_IN_WIZARD_STEPS : ADD_PROVIDER_WIZARD_STEPS}
+              disabled={isSaving || isPreparingRegistryAgent || createdInstanceId !== null}
               onNavigation={applyWizardNavigation}
             />
           )}
@@ -492,6 +510,7 @@ export function AddProviderInstanceDialog({
             environmentId={environmentId}
             environmentLabel={environmentLabel}
             instanceId={createdInstanceId}
+            autoStartClaude={addingClaudeAccount}
             onFinish={() => onOpenChange(false)}
           />
         ) : (
@@ -509,6 +528,18 @@ export function AddProviderInstanceDialog({
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                {offerChatGptAccount &&
+                driver === "codex" &&
+                !driverLocks?.configKeys.has("setupMode") ? (
+                  <Button
+                    variant="ghost-muted"
+                    size="xs"
+                    className="w-fit"
+                    onClick={() => setAddingChatGptAccount(true)}
+                  >
+                    <T>Connect a ChatGPT account instead</T>
+                  </Button>
+                ) : null}
               </div>
 
               {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
@@ -662,6 +693,7 @@ export function AddProviderInstanceDialog({
                   control={
                     <Input
                       id="add-provider-label"
+                      dir="auto"
                       aria-describedby="add-provider-label-description"
                       size="sm"
                       className="w-full @min-[32rem]/settings-row:w-56"
@@ -728,7 +760,7 @@ export function AddProviderInstanceDialog({
                 />
               </SettingsGroup>
 
-              {!isAcpRegistry && driverSettingsFields.length > 0 ? (
+              {!isAcpRegistry && !addingClaudeAccount && driverSettingsFields.length > 0 ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
                   <ProviderSettingsForm
                     definition={driverOption}
@@ -771,14 +803,38 @@ export function AddProviderInstanceDialog({
                   <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
                     <T>Configure manually</T>
                   </Button>
-                  {driverLocks?.configKeys.has("setupMode") ? null : (
-                    <ChatGptConnectionButton
-                      size="sm"
-                      onClick={() => setAddingChatGptAccount(true)}
-                    />
-                  )}
+                  <Button
+                    size="sm"
+                    disabled={isSaving || !canManageProviders || instanceIdError !== null}
+                    onClick={() => void handleSave({ signIn: true })}
+                  >
+                    {isSaving ? gt`Adding...` : gt`Sign in to Codex`}
+                  </Button>
                 </>
-              ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
+              ) : wizardStep === 0 && canAddClaudeAccount ? (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setManualClaude(true);
+                      navigateToStep(1);
+                    }}
+                  >
+                    <T>Configure manually</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!canManageProviders}
+                    onClick={() => {
+                      setManualClaude(false);
+                      navigateToStep(1);
+                    }}
+                  >
+                    <T>Add Claude account</T>
+                  </Button>
+                </>
+              ) : wizardStep < (isAcpRegistry || addingClaudeAccount ? 1 : 2) ? (
                 <Button
                   size="sm"
                   disabled={isPreparingRegistryAgent}
@@ -794,7 +850,7 @@ export function AddProviderInstanceDialog({
                 >
                   {isSaving
                     ? gt`Adding...`
-                    : isAcpRegistry && !isLocalAcp
+                    : signInAfterCreation
                       ? gt`Continue to sign-in`
                       : gt`Add instance`}
                 </Button>

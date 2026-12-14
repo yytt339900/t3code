@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the fixture provisions two local Replay accounts.
+// oxlint-disable effecttsgo/node-builtin-import -- the fixture provisions two local Replay accounts.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { ProviderInstanceId } from "@t3tools/contracts";
