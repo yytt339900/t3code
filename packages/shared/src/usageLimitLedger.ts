@@ -307,7 +307,7 @@ function ledgerColumn(window: LimitPoolWindow, index: number, rows: readonly Led
 
 export type LedgerColumn = ReturnType<typeof ledgerColumn>;
 
-export function usageLimitRows(pool: LimitPool, now: number) {
+function usageLimitRows(pool: LimitPool, now: number) {
   const windows = displayLimitWindows(pool);
   // Compare like plans only. A monthly-only plan need not have a session or weekly limit.
   const byPlan = new Map<string | undefined, Set<string>>();

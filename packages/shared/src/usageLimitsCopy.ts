@@ -27,7 +27,6 @@ import {
 
 import {
   usageLimitLedger,
-  usageLimitRows,
   type LedgerCell,
   type LedgerColumn,
   type LedgerRow,
@@ -283,10 +282,6 @@ function maskedEmail(email: string, distinguish = false) {
   return `${local.slice(0, local.length > 3 ? 2 : 1)}•••${suffix}@${domain[0]}•••`;
 }
 
-export function ledgerSourceLabel(label: string) {
-  return label.replace(/\S+@\S+/g, (email) => maskedEmail(email));
-}
-
 type AccountIdentity = Pick<LimitAccount, "key" | "displayName" | "email">;
 
 function ledgerAccountNames(
@@ -349,19 +344,6 @@ function ledgerWindowCopy(window: LimitPoolWindow, pool: LimitPool, resolve: M) 
   };
 }
 
-export function ledgerTable(pool: LimitPool, now: number, resolve: M = mFallback) {
-  const { rows, windows } = usageLimitRows(pool, now);
-  return {
-    rows,
-    fields: windows.map((window, index) => ({
-      window,
-      index,
-      ...ledgerWindowCopy(window, pool, resolve),
-    })),
-    names: ledgerAccountNames(pool.accounts, false, resolve),
-  };
-}
-
 export function ledgerDisplay(
   pool: LimitPool,
   now: number,
@@ -403,7 +385,7 @@ export function ledgerStatus(row: LedgerRow, resolve: M = mFallback) {
   }
 }
 
-export function ledgerBalance(cell: LedgerCell, showUsed: boolean, resolve: M = mFallback) {
+function ledgerBalance(cell: LedgerCell, showUsed: boolean, resolve: M = mFallback) {
   if (cell.locked) {
     const held = resolve(msg`${{ percent: cell.remaining }}% locked`);
     return showUsed ? `${resolve(msg`${{ used: 100 - cell.remaining }}% used`)} · ${held}` : held;
@@ -491,7 +473,7 @@ export function ledgerMachineValues(
     .join(" · ");
 }
 
-export function ledgerCellTimes(
+function ledgerCellTimes(
   cell: LedgerCell,
   time: (at: number | null) => string,
   resolve: M = mFallback,

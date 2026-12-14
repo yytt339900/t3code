@@ -359,7 +359,7 @@ const HTTP_FALLBACK_DRIVER = ProviderDriverKind.make("http");
 const ZCODE_DRIVER = ProviderDriverKind.make("zcode");
 const QWEN_DRIVER = ProviderDriverKind.make("qwen");
 
-function httpQuotaAccountDriver(
+export function httpQuotaAccountDriver(
   account: HttpQuotaAccount,
   providers: readonly ServerProvider[] = [],
 ): ServerProvider["driver"] {
@@ -497,13 +497,10 @@ export function collectHttpQuotaPools(
   }));
 }
 
+// Antigravity limit cards show only Gemini quota; the Claude/GPT ("3p-") buckets still scope
+// model-specific limits elsewhere.
 function nativeDisplayLimits(driver: ServerProvider["driver"], limits: ServerProviderUsageLimits) {
-  if (
-    driver !== "antigravity" ||
-    !limits.windows.some(
-      (window) => window.id.startsWith("gemini-") && window.label.includes(" · "),
-    )
-  )
+  if (driver !== "antigravity" || !limits.windows.some((window) => window.id.startsWith("gemini-")))
     return limits;
   const windows = limits.windows
     .filter((window) => window.id.startsWith("gemini-"))
