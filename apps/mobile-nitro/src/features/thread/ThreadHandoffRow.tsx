@@ -20,6 +20,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { acpAgentFallbackRegistryAgentId } from "@t3tools/shared/acpAgentUsage";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useMemo } from "react";
@@ -247,7 +248,10 @@ export function ThreadHandoffDivider(props: {
       rawConfig !== null && typeof rawConfig === "object"
         ? (rawConfig as Readonly<Record<string, unknown>>)
         : null;
-    const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
+    const agentId =
+      instanceConfig?.source === "local"
+        ? (acpAgentFallbackRegistryAgentId(instanceConfig) ?? undefined)
+        : instanceConfig?.agentId;
     return {
       ...provider,
       driverKind: provider.driver,

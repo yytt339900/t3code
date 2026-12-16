@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import { accountPoolKey } from "@t3tools/shared/accountPool";
+import { acpAgentFallbackRegistryAgentId } from "@t3tools/shared/acpAgentUsage";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
@@ -174,7 +175,12 @@ function applyProviderInstanceBranding(
       ? (explicitInstance.config as Readonly<Record<string, unknown>>)
       : null;
   if (config?.source === "local") {
-    return { ...entry, acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
+    const fallbackAgentId = acpAgentFallbackRegistryAgentId(config);
+    return {
+      ...entry,
+      acpRegistryAgentId: fallbackAgentId ?? undefined,
+      acpRegistryIconUrl: fallbackAgentId ? entry.acpRegistryIconUrl : undefined,
+    };
   }
   const agentId = config?.agentId;
   const iconUrl = config?.registryIconUrl;

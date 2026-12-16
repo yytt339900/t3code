@@ -13,6 +13,7 @@ import {
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { acpAgentFallbackRegistryAgentId } from "@t3tools/shared/acpAgentUsage";
 import type {
   EnvironmentId,
   ModelSelection,
@@ -180,7 +181,10 @@ export function ThreadHandoffDivider(props: {
         rawConfig !== null && typeof rawConfig === "object"
           ? (rawConfig as Readonly<Record<string, unknown>>)
           : null;
-      const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
+      const agentId =
+        instanceConfig?.source === "local"
+          ? (acpAgentFallbackRegistryAgentId(instanceConfig) ?? undefined)
+          : instanceConfig?.agentId;
       return {
         ...provider,
         driverKind: provider.driver,

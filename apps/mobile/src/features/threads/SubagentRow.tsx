@@ -7,6 +7,7 @@ import {
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import { acpAgentFallbackRegistryAgentId } from "@t3tools/shared/acpAgentUsage";
 import { msg, T, useMessages, Var } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -135,7 +136,10 @@ export function useSubagentProvider(
       rawConfig !== null && typeof rawConfig === "object"
         ? (rawConfig as Readonly<Record<string, unknown>>)
         : null;
-    const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
+    const agentId =
+      instanceConfig?.source === "local"
+        ? (acpAgentFallbackRegistryAgentId(instanceConfig) ?? undefined)
+        : instanceConfig?.agentId;
     return {
       ...candidate,
       driverKind: candidate.driver,

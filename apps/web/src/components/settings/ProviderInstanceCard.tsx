@@ -38,7 +38,10 @@ import {
   readCustomModelEntries,
   toCustomModelSetting,
 } from "@t3tools/shared/model";
-import { acpAgentUsageProvider } from "@t3tools/shared/acpAgentUsage";
+import {
+  acpAgentFallbackRegistryAgentId,
+  acpAgentUsageProvider,
+} from "@t3tools/shared/acpAgentUsage";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -1074,7 +1077,7 @@ export function ProviderInstanceCard({
       accentColor={accentColor}
       acpRegistryAgentId={
         readConfigString(instance.config, "source") === "local"
-          ? undefined
+          ? (acpAgentFallbackRegistryAgentId(instance.config) ?? undefined)
           : (readConfigString(instance.config, "agentId") ?? undefined)
       }
       acpRegistryIconUrl={

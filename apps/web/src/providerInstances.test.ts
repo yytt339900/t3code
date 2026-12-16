@@ -365,3 +365,40 @@ describe("accountPoolKey on provider instance entries", () => {
     expect(qwen?.accountPoolKey).not.toBe(zcode?.accountPoolKey);
   });
 });
+
+describe("local ACP agent icon branding", () => {
+  it("maps local ZCode bridges to the glm-acp-agent icon while leaving generic local agents unbranded", () => {
+    const entries = applyProviderInstanceSettings(
+      deriveProviderInstanceEntries([
+        {
+          ...provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId: "zcode" }),
+          iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/glm-acp-agent.svg",
+        },
+        provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId: "custom-acp" }),
+      ]),
+      {
+        providerInstances: {
+          [ProviderInstanceId.make("zcode")]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            config: { source: "local", commandPath: "/home/user/.local/bin/zcode-acp-bridge" },
+          },
+          [ProviderInstanceId.make("custom-acp")]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            config: { source: "local", commandPath: "/usr/local/bin/my-agent" },
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      null,
+    );
+
+    const zcode = entries.find((entry) => entry.instanceId === "zcode");
+    const custom = entries.find((entry) => entry.instanceId === "custom-acp");
+    expect(zcode?.acpRegistryAgentId).toBe("glm-acp-agent");
+    expect(zcode?.acpRegistryIconUrl).toBe(
+      "https://cdn.agentclientprotocol.com/registry/v1/latest/glm-acp-agent.svg",
+    );
+    expect(custom?.acpRegistryAgentId).toBeUndefined();
+    expect(custom?.acpRegistryIconUrl).toBeUndefined();
+  });
+});

@@ -306,10 +306,32 @@ function isAcpMutationKind(toolKind: string): boolean {
   return toolKind === "edit" || toolKind === "delete" || toolKind === "move";
 }
 
+function isAcpAskUserPermissionRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  const toolMeta = unknownRecord(request.toolCall._meta);
+  const requestMeta = unknownRecord(request._meta);
+  if (
+    unknownRecord(toolMeta?.claudeCode)?.toolName === "AskUserQuestion" ||
+    unknownRecord(requestMeta?.claudeCode)?.toolName === "AskUserQuestion"
+  ) {
+    return true;
+  }
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  return (
+    (request.toolCall.kind == null || request.toolCall.kind === "other") &&
+    Array.isArray(rawInput?.questions) &&
+    rawInput.questions.length > 0 &&
+    rawInput.questions.every((entry) => typeof unknownRecord(entry)?.question === "string")
+  );
+}
+
 export function acpPermissionDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
+  // AskUserQuestion fallback encodes choices as allow_once; auto-approving would pick the first option.
+  if (isAcpAskUserPermissionRequest(request)) {
+    return "ask";
+  }
   return acpOperationDisposition(runtimePolicy, {
     kind: request.subject?.type === "command" ? "execute" : request.toolCall.kind,
     changedPaths: acpChangedPathsOfToolCall(request.toolCall),

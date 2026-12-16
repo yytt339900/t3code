@@ -12,6 +12,11 @@ const REGISTRY_AGENTS: ReadonlyMap<string, AcpAgentUsageProvider> = new Map([
   ["qwen-code", "qwen"],
 ]);
 
+const ICON_REGISTRY_AGENT_IDS: Readonly<Record<AcpAgentUsageProvider, string>> = {
+  zcode: "glm-acp-agent",
+  qwen: "qwen-code",
+};
+
 /** Whose usage records an `acpRegistry` instance's saved config points at, or null for any other agent. */
 export function acpAgentUsageProvider(config: unknown): AcpAgentUsageProvider | null {
   if (typeof config !== "object" || config === null) return null;
@@ -21,4 +26,10 @@ export function acpAgentUsageProvider(config: unknown): AcpAgentUsageProvider | 
   }
   const command = typeof commandPath === "string" ? commandPath.trim().split(/[\\/]/).pop()! : "";
   return LOCAL_COMMANDS.find(([, pattern]) => pattern.test(command))?.[0] ?? null;
+}
+
+/** Official ACP Registry agent id whose icon matches a recognized local/fork ACP agent config. */
+export function acpAgentFallbackRegistryAgentId(config: unknown): string | null {
+  const provider = acpAgentUsageProvider(config);
+  return provider === null ? null : ICON_REGISTRY_AGENT_IDS[provider];
 }

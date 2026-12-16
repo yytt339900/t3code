@@ -365,6 +365,50 @@ describe("acpPermissionDisposition", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it("never auto-approves AskUserQuestion permission requests even in full-access mode", () => {
+    const fullAccess: AcpRuntimePolicy = {
+      runtimeMode: "full-access",
+      cwd: process.cwd(),
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    };
+    const taggedRequest = {
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "call-1",
+        title: "Which approach should we take?",
+        _meta: { claudeCode: { toolName: "AskUserQuestion" } },
+      },
+      options: [
+        { optionId: "Option A", name: "Option A", kind: "allow_once" },
+        { optionId: "Option B", name: "Option B", kind: "allow_once" },
+        { optionId: "__skip__", name: "Skip", kind: "reject_once" },
+      ],
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    const rawInputRequest = {
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "call-2",
+        title: "Which approach should we take?",
+        rawInput: {
+          questions: [
+            {
+              question: "Which approach should we take?",
+              options: [{ label: "Option A" }, { label: "Option B" }],
+            },
+          ],
+        },
+      },
+      options: [
+        { optionId: "Option A", name: "Option A", kind: "allow_once" },
+        { optionId: "Option B", name: "Option B", kind: "allow_once" },
+      ],
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+
+    assert.equal(acpPermissionDisposition(fullAccess, taggedRequest), "ask");
+    assert.equal(acpPermissionDisposition(fullAccess, rawInputRequest), "ask");
+  });
 });
 
 describe("acpMcpToolApprovalElicitationDisposition", () => {
