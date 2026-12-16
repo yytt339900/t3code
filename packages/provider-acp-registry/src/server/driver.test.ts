@@ -33,6 +33,8 @@ import {
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { resolveInstalledZcodePackage } from "./zcodeMaintenance.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -1103,4 +1105,36 @@ describe("acpRegistryAccountPoolKey", () => {
       acpRegistryAccountPoolKey(unconfigured, qwenB),
     );
   });
+});
+
+describe("resolveInstalledZcodePackage", () => {
+  it.effect("resolves sibling npm-installed zcode-acp-server and version from a wrapper path", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-zcode-maint-" });
+      const binDir = path.join(tempHome, ".local", "bin");
+      const pkgDir = path.join(tempHome, ".local", "lib", "node_modules", "zcode-acp-server");
+      const cliPath = path.join(pkgDir, "dist", "cli.js");
+      const wrapperPath = path.join(binDir, "zcode-acp-bridge");
+      const npmBinPath = path.join(binDir, "zcode-acp-server");
+
+      yield* fileSystem.makeDirectory(binDir, { recursive: true });
+      yield* fileSystem.makeDirectory(path.dirname(cliPath), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(pkgDir, "package.json"),
+        JSON.stringify({ name: "zcode-acp-server", version: "0.116.6" }),
+      );
+      yield* fileSystem.writeFileString(cliPath, "#!/usr/bin/env node\n");
+      yield* fileSystem.writeFileString(wrapperPath, "#!/bin/sh\n");
+      yield* fileSystem.symlink(cliPath, npmBinPath);
+
+      const resolved = yield* resolveInstalledZcodePackage({ commandPath: wrapperPath }, {}).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, tempHome),
+      );
+      expect(resolved).not.toBeNull();
+      expect(resolved?.commandPath).toBe(npmBinPath);
+      expect(resolved?.version).toBe("0.116.6");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

@@ -10,7 +10,10 @@ import {
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { acpAgentFallbackRegistryAgentId } from "@t3tools/shared/acpAgentUsage";
+import {
+  acpAgentFallbackRegistryAgentId,
+  acpAgentUsageProvider,
+} from "@t3tools/shared/acpAgentUsage";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -19,6 +22,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -42,7 +46,15 @@ import {
   providerModelsFromSettings,
   providerProbeEnvironment,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
+import {
+  enrichProviderSnapshotWithVersionAdvisory,
+  makeManualOnlyProviderMaintenanceCapabilities,
+} from "@t3tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import {
+  makeZcodeMaintenanceResolver,
+  readInstalledZcodePackageVersion,
+} from "./zcodeMaintenance.ts";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
@@ -698,7 +710,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const hostEnvironment = yield* HostProcess.Environment;
+    const hostHomeDirectory = yield* HostProcess.HomeDirectory;
     const host = yield* ProviderHost.ProviderHost;
+    const httpClient = yield* Effect.serviceOption(HttpClient.HttpClient);
+    const latestVersions = yield* Effect.serviceOption(
+      ProviderLatestVersions.ProviderLatestVersions,
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -714,6 +731,33 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       environment,
       hostEnvironment,
     );
+    const isLocalZcode =
+      effectiveConfig.source === "local" && acpAgentUsageProvider(effectiveConfig) === "zcode";
+    const resolveMaintenance = isLocalZcode
+      ? yield* makeZcodeMaintenanceResolver({
+          settings: effectiveConfig,
+          env: processEnvironment,
+          npmCacheDir: path.join(host.paths.providerStatusCacheDir, "npm"),
+        })
+      : () => Effect.succeed(MAINTENANCE);
+    const applyVersionAdvisory = (
+      provider: ServerProvider,
+      enableProviderUpdateChecks: boolean,
+    ): Effect.Effect<ServerProvider> => {
+      if (!isLocalZcode || Option.isNone(httpClient) || Option.isNone(latestVersions)) {
+        return Effect.succeed(provider);
+      }
+      return resolveMaintenance().pipe(
+        Effect.flatMap((capabilities) =>
+          enrichProviderSnapshotWithVersionAdvisory(provider, capabilities, {
+            enableProviderUpdateChecks,
+          }),
+        ),
+        Effect.provideService(HttpClient.HttpClient, httpClient.value),
+        Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions.value),
+        Effect.orElseSucceed(() => provider),
+      );
+    };
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -847,12 +891,26 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     // A local executable's version comes only from probing it, so readiness checks reuse the last report.
     const reportedLocalVersion = yield* Ref.make<string | null>(null);
+    const installedLocalPackageVersion = isLocalZcode
+      ? readInstalledZcodePackageVersion(effectiveConfig, processEnvironment).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(HostProcess.HomeDirectory, hostHomeDirectory),
+        )
+      : Effect.succeed<string | null>(null);
     const checkProvider = checkAcpRegistryProviderReadiness(readinessInput).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
-      Effect.zipWith(Ref.get(reportedLocalVersion), (provider, version) =>
-        provider.installed && provider.version === null && version !== null
-          ? { ...provider, version }
-          : provider,
+      Effect.flatMap((provider) =>
+        Effect.zipWith(
+          installedLocalPackageVersion,
+          Ref.get(reportedLocalVersion),
+          (packageVersion, reportedVersion) => {
+            const resolvedVersion = packageVersion ?? reportedVersion;
+            return provider.installed && provider.version === null && resolvedVersion !== null
+              ? { ...provider, version: resolvedVersion }
+              : provider;
+          },
+        ),
       ),
       Effect.flatMap(withLiveRuntimeState),
     );
@@ -1055,7 +1113,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const snapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<AcpRegistrySettings>
     >({
-      resolveMaintenance: () => Effect.succeed(MAINTENANCE),
+      resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
@@ -1063,6 +1121,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
       enrichSnapshot: Effect.fn("enrichSnapshot")(function* ({
+        settings,
         snapshot,
         getSnapshot,
         publishSnapshot,
@@ -1104,34 +1163,64 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           readonly modelsFromModelSelect: boolean;
           readonly runtimeChanged: boolean;
         }) =>
-          liveSnapshotSemaphore.withPermit(
-            Effect.gen(function* () {
-              const current = yield* Ref.get(enrichmentCache);
-              if (current.generation !== generation) return;
-              if (fresh && provider.status === "ready") {
-                const probedBuiltIn = provider.models.filter((model) => !model.isCustom);
-                const authoritativeProbe =
-                  probedBuiltIn.length > 1 || (probedBuiltIn.length === 1 && modelsFromModelSelect);
-                if (runtimeChanged || authoritativeProbe) {
-                  const cleared = Option.isSome(runtimeCoordinator)
-                    ? yield* runtimeCoordinator.value.clearLiveConfigurationIfRevision(
-                        instanceId,
-                        probeStartLiveRevision,
-                      )
-                    : true;
-                  if (cleared) {
-                    if (runtimeChanged) {
-                      yield* clearLiveState;
-                    }
-                    if (authoritativeProbe) {
-                      yield* Ref.set(lastAcceptedCatalog, probedBuiltIn);
+          liveSnapshotSemaphore
+            .withPermit(
+              Effect.gen(function* () {
+                const current = yield* Ref.get(enrichmentCache);
+                if (current.generation !== generation) return;
+                if (fresh && provider.status === "ready") {
+                  const probedBuiltIn = provider.models.filter((model) => !model.isCustom);
+                  const authoritativeProbe =
+                    probedBuiltIn.length > 1 ||
+                    (probedBuiltIn.length === 1 && modelsFromModelSelect);
+                  if (runtimeChanged || authoritativeProbe) {
+                    const cleared = Option.isSome(runtimeCoordinator)
+                      ? yield* runtimeCoordinator.value.clearLiveConfigurationIfRevision(
+                          instanceId,
+                          probeStartLiveRevision,
+                        )
+                      : true;
+                    if (cleared) {
+                      if (runtimeChanged) {
+                        yield* clearLiveState;
+                      }
+                      if (authoritativeProbe) {
+                        yield* Ref.set(lastAcceptedCatalog, probedBuiltIn);
+                      }
                     }
                   }
                 }
-              }
-              yield* publishSnapshot(yield* withLiveRuntimeState(provider));
-            }),
-          );
+                const next = yield* withLiveRuntimeState(provider);
+                yield* publishSnapshot(next);
+                return next;
+              }),
+            )
+            .pipe(
+              Effect.flatMap((published) => {
+                if (!published || !isLocalZcode) return Effect.void;
+                return applyVersionAdvisory(published, settings.enableProviderUpdateChecks).pipe(
+                  Effect.flatMap((advised) =>
+                    Equal.equals(advised.versionAdvisory, published.versionAdvisory)
+                      ? Effect.void
+                      : liveSnapshotSemaphore.withPermit(
+                          getSnapshot.pipe(
+                            Effect.flatMap((current) => {
+                              const { versionAdvisory: _previous, ...withoutAdvisory } = current;
+                              return publishSnapshot(
+                                advised.versionAdvisory === undefined
+                                  ? withoutAdvisory
+                                  : {
+                                      ...withoutAdvisory,
+                                      versionAdvisory: advised.versionAdvisory,
+                                    },
+                              );
+                            }),
+                          ),
+                        ),
+                  ),
+                );
+              }),
+            );
         const enrichment = enrichProviderCached(targetSnapshot, publishEnriched);
         const publishEnrichment = (
           Option.isSome(runtimeCoordinator)
