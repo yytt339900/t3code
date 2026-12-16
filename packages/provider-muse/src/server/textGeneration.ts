@@ -27,6 +27,7 @@ import {
   generatedThreadTitle,
   investigationUnsupported,
   timeoutResponse,
+  PlainLanguageTranslationOutput,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
@@ -395,6 +396,15 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generatePlainLanguageTranslation: ProviderTextGeneration["generatePlainLanguageTranslation"] =
+    Effect.fn("MuseTextGeneration.generatePlainLanguageTranslation")(function* (input) {
+      return yield* runMuseJson({
+        operation: "generatePlainLanguageTranslation",
+        prompt: input.prompt,
+        outputSchema: PlainLanguageTranslationOutput,
+        modelSelection: input.modelSelection,
+      });
+    });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -404,5 +414,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generatePlainLanguageTranslation,
   } satisfies ProviderTextGeneration;
 });

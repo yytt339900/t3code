@@ -22,6 +22,8 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { PlainLanguageTranslateButton } from "./PlainLanguageTranslateButton";
+import { usePlainLanguageTranslation } from "../../lib/plainLanguageTranslations";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -42,10 +44,16 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
+  const translation = usePlainLanguageTranslation(readAloudId, text);
+  const showingTranslation =
+    !row.message.streaming &&
+    translation.view === "translated" &&
+    translation.translatedText !== null;
+  const displayedText = showingTranslation ? translation.translatedText : text;
   const messageText =
-    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
+    !row.message.streaming && !row.suppressEmptyResponse && displayedText.trim().length === 0
       ? gt`(empty response)`
-      : text;
+      : displayedText;
 
   return (
     <>
@@ -57,7 +65,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
           onMouseLeave={() => clearReadAloudHover(readAloudId)}
           onClick={(event) => {
-            const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
+            const reading = jumpReadAloudOnClick(readAloudId, displayedText, event.nativeEvent);
             if (reading)
               void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
           }}
@@ -234,12 +242,18 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const translationKey = `${ctx.routeThreadKey}:${message.id}`;
+  const translation = usePlainLanguageTranslation(translationKey, message.text);
+  const showingTranslation =
+    !message.streaming && translation.view === "translated" && translation.translatedText !== null;
+  const displayedText = showingTranslation ? translation.translatedText : message.text;
+  const keepVisible = alwaysVisible || showingTranslation || translation.status === "translating";
 
   return (
     <div
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
-        alwaysVisible
+        keepVisible
           ? "opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
         className,
@@ -248,19 +262,31 @@ function AssistantMessageMeta({
       {projectedItem && projectedItem.item.status !== "completed" ? (
         <AssistantStatusBadge status={projectedItem.item.status} />
       ) : null}
+      {showingTranslation ? (
+        <span className="rounded-full border border-border/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
+          <T>Plain language</T>
+        </span>
+      ) : null}
       <AssistantCopyButton
-        message={message}
+        text={displayedText}
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
+      {!message.streaming && !copyStreaming && ctx.canOperateThread && message.text.trim() ? (
+        <PlainLanguageTranslateButton
+          translationKey={translationKey}
+          environmentId={ctx.activeThreadEnvironmentId}
+          text={message.text}
+        />
+      ) : null}
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
-      {!copyStreaming && message.text?.trim() && (
-        <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
+      {!copyStreaming && displayedText.trim() && (
+        <ReadAloudButton id={translationKey} text={displayedText} />
       )}
       {!message.streaming && (
         <SharedTooltipTrigger
@@ -332,16 +358,16 @@ function AssistantStatusBadge({ status }: { status: string }) {
 }
 
 function AssistantCopyButton({
-  message,
+  text,
   showCopyButton,
   streaming,
 }: {
-  message: ChatMessage;
+  text: string | null | undefined;
   showCopyButton: boolean;
   streaming: boolean;
 }) {
   const assistantCopyState = resolveAssistantMessageCopyState({
-    text: message.text ?? null,
+    text: text ?? null,
     showCopyButton,
     streaming,
   });

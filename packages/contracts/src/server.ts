@@ -26,6 +26,7 @@ import {
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -1612,3 +1613,15 @@ export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateEr
     return `Server update failed: ${this.reason}`;
   }
 }
+
+export const TranslatePlainLanguageInput = Schema.Struct({
+  text: TrimmedNonEmptyString,
+  targetLanguage: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type TranslatePlainLanguageInput = typeof TranslatePlainLanguageInput.Type;
+
+export const TranslatePlainLanguageResult = Schema.Struct({
+  text: Schema.String,
+  modelSelection: ModelSelection,
+});
+export type TranslatePlainLanguageResult = typeof TranslatePlainLanguageResult.Type;

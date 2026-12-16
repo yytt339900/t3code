@@ -386,6 +386,11 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         "generateTranscriptionPostProcessing",
         nativeGeneration.generateTranscriptionPostProcessing(value),
       ),
+    generatePlainLanguageTranslation: (value) =>
+      protect(
+        "generatePlainLanguageTranslation",
+        nativeGeneration.generatePlainLanguageTranslation(value),
+      ),
   };
   return {
     instanceId,

@@ -21,11 +21,14 @@ import {
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+export const PlainLanguageTranslationOutput = Schema.Struct({ translation: Schema.String });
 
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
 // a JSON object makes some models put a JSON string inside the "transcription" field.
 const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
   'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
+const PLAIN_LANGUAGE_JSON_REPLY_INSTRUCTION =
+  'Return only a JSON object with a single "translation" string containing the plain-language explanation. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
 
 export type Operation = keyof ProviderTextGeneration;
 
@@ -232,6 +235,19 @@ export function fromRunner(
       });
     });
 
+  const generatePlainLanguageTranslation: ProviderTextGeneration["generatePlainLanguageTranslation"] =
+    Effect.fn(`${name}.generatePlainLanguageTranslation`)(function* (input) {
+      return yield* run({
+        operation: "generatePlainLanguageTranslation",
+        cwd: input.cwd,
+        prompt: options?.enforcesOutputSchema
+          ? input.prompt
+          : `${input.prompt}\n\n${PLAIN_LANGUAGE_JSON_REPLY_INSTRUCTION}`,
+        outputSchema: PlainLanguageTranslationOutput,
+        modelSelection: input.modelSelection,
+      });
+    });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -251,5 +267,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generatePlainLanguageTranslation,
   } satisfies ProviderTextGeneration;
 }

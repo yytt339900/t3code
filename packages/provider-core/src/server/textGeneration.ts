@@ -121,10 +121,24 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface PlainLanguageTranslationInput {
+  cwd: string;
+  prompt: string;
+  modelSelection: ModelSelection;
+}
+
+export interface PlainLanguageTranslationResult {
+  translation: string;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;
+
+  readonly generatePlainLanguageTranslation: (
+    input: PlainLanguageTranslationInput,
+  ) => Effect.Effect<PlainLanguageTranslationResult, TextGenerationError>;
 
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,

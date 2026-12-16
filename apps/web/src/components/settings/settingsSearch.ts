@@ -973,6 +973,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "plain-language-translation-model",
+    title: msg("Plain-language translation model"),
+    to: "/settings/chat",
+    scope: "environment",
+    searchTerms: [msg("translate plain language human readable assistant reply model provider")],
+  },
+  {
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",

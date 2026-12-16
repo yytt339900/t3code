@@ -323,6 +323,8 @@ function createTextGeneration(
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
+    generatePlainLanguageTranslation: () =>
+      Effect.succeed({ translation: "plain language translation" }),
     ...overrides,
   };
 
@@ -374,6 +376,8 @@ function createTextGeneration(
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),
+    generatePlainLanguageTranslation: (input) =>
+      implementation.generatePlainLanguageTranslation(input),
   };
 }
 
