@@ -39,7 +39,11 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolvePlainLanguageTranslationModelSelection } from "@t3tools/shared/serverSettings";
+import {
+  resolvePlainLanguageTranslationModelSelection,
+  resolveSourceControlWriterModelSelection,
+  resolveSpeechPostProcessingModelSelection,
+} from "@t3tools/shared/serverSettings";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -86,7 +90,7 @@ import {
   resolveAppModelSelectionState,
   selectsPlanAgent,
 } from "../../modelSelection";
-import { useTextGenerationTargets } from "../../textGenerators";
+import { testTextGeneratorModel, useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
 import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import {
@@ -107,6 +111,7 @@ import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -1572,10 +1577,6 @@ export function ChatSettingsPanel() {
         <ToolCallVisibilityRow />
       </SettingsSection>
 
-      <SettingsSection id="plain-language-translation" title={gt`Plain-language translation`}>
-        <PlainLanguageTranslationModelRow />
-      </SettingsSection>
-
       <SettingsSection id="screen-reader" title={gt`Screen reader`}>
         <ScreenReaderAnnouncementsRow />
         <ScreenReaderWindowTitleRow />
@@ -1593,40 +1594,119 @@ const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string | Msg> = {
 
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 
-function PlainLanguageTranslationModelRow() {
-  const setting = useSearchableSetting();
+function TextGeneratorTestButton({
+  environmentId,
+  instanceId,
+  model,
+}: {
+  readonly environmentId: NonNullable<
+    ReturnType<typeof useSettingsScope>["environment"]
+  >["environmentId"];
+  readonly instanceId: ProviderInstanceId;
+  readonly model: string;
+}) {
   const gt = useGT();
-  const { environment, connectedEnvironments } = useSettingsScope();
+  const [testing, setTesting] = useState(false);
+
+  const runTest = async () => {
+    setTesting(true);
+    const error = await testTextGeneratorModel(environmentId, instanceId, model);
+    setTesting(false);
+    if (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Model test failed`,
+        description: error,
+      });
+    } else {
+      toastManager.add({
+        type: "success",
+        title: gt`Model test succeeded`,
+        description: gt`${{ model }} answered. It works.`,
+      });
+    }
+  };
+
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="outline"
+      aria-busy={testing}
+      disabled={testing}
+      onClick={() => void runTest()}
+    >
+      <span className="relative">
+        <span className={testing ? "invisible" : undefined}>
+          <T>Test</T>
+        </span>
+        {testing ? (
+          <span className="absolute inset-0 flex items-center justify-center">
+            <Spinner />
+          </span>
+        ) : null}
+      </span>
+    </Button>
+  );
+}
+
+type DedicatedTextGenerationKey =
+  | "sourceControlWriterModelSelection"
+  | "speechPostProcessingModelSelection"
+  | "plainLanguageTranslationModelSelection";
+
+function DedicatedTextGenerationModelRow({
+  settingKey,
+  id,
+  title,
+  description,
+  resetAriaLabel,
+  saveErrorTitle,
+  environmentId,
+  projectId,
+  hasServerTargets,
+  textGenerationTargets,
+  modelDisabledReason,
+  onOpenProviderSetup,
+}: {
+  readonly settingKey: DedicatedTextGenerationKey;
+  readonly id?: string;
+  readonly title: string;
+  readonly description: string;
+  readonly resetAriaLabel: string;
+  readonly saveErrorTitle: string;
+  readonly environmentId:
+    | NonNullable<ReturnType<typeof useSettingsScope>["environment"]>["environmentId"]
+    | null;
+  readonly projectId:
+    | NonNullable<ReturnType<typeof useSettingsScope>["target"]>["projectId"]
+    | null;
+  readonly hasServerTargets: boolean;
+  readonly textGenerationTargets: ReturnType<typeof useTextGenerationTargets>;
+  readonly modelDisabledReason: ReturnType<typeof useScopedModelDisabledReason>;
+  readonly onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
+}) {
+  const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const providersByEnvironment = useEnvironmentProviders();
-  const providers =
-    (environment?.serverConfig
-      ? providersByEnvironment.get(environment.environmentId)
-      : undefined) ?? EMPTY_SERVER_PROVIDERS;
-  const targets = useTextGenerationTargets({
-    environmentId: environment?.environmentId ?? null,
-    settings,
-    providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
-    projectId: null,
-    selections: [
-      settings.plainLanguageTranslationModelSelection,
-      settings.textGenerationModelSelection,
-    ],
-  });
-  const textGenerationProviders = targets.providers;
-  const instanceEntries = targets.entries;
+  const mixed = useScopedSettingsMixed([settingKey]);
+  const textGenerationProviders = textGenerationTargets.providers;
+  const instanceEntries = textGenerationTargets.entries;
   const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
-  const dedicated = settings.plainLanguageTranslationModelSelection !== null;
+  const own = settings[settingKey];
+  const resolvedBase =
+    settingKey === "sourceControlWriterModelSelection"
+      ? resolveSourceControlWriterModelSelection(settings, textGenerationProviders, projectId)
+      : settingKey === "speechPostProcessingModelSelection"
+        ? resolveSpeechPostProcessingModelSelection(settings, textGenerationProviders)
+        : resolvePlainLanguageTranslationModelSelection(settings, textGenerationProviders);
   const selection = resolveAppModelSelectionState(
     {
       ...settings,
-      textGenerationModelSelection: resolvePlainLanguageTranslationModelSelection(
-        settings,
-        textGenerationProviders,
-      ),
+      textGenerationModelSelection: resolvedBase,
     },
     textGenerationProviders,
+    instanceEntries,
   );
   const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
@@ -1635,81 +1715,88 @@ function PlainLanguageTranslationModelRow() {
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
-  const setModel = (next: ReturnType<typeof createModelSelection>) => {
+  const isTextGenerator = Object.hasOwn(settings.textGenerators, selection.instanceId);
+  const saveModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
       toastManager.add({
         type: "error",
-        title: gt`Translation model not saved`,
+        title: saveErrorTitle,
         description: reason,
       });
       return;
     }
-    updateSettings({ plainLanguageTranslationModelSelection: next });
+    updateSettings({ [settingKey]: next });
   };
+
   return (
     <SettingsRow
       serverScoped
-      settingKeys={["plainLanguageTranslationModelSelection"]}
-      {...setting("plain-language-translation-model")}
-      description={gt`Model used when translating assistant replies into plain language. When disabled, use the text generation model configured for this environment.`}
+      settingKeys={[settingKey]}
+      {...(id ? { id } : {})}
+      title={title}
+      description={
+        own === null
+          ? gt`${{ description }} Currently following the default model above.`
+          : description
+      }
+      resetAction={
+        hasServerTargets && own !== null ? (
+          <SettingResetButton
+            ariaLabel={resetAriaLabel}
+            onClick={() => updateSettings({ [settingKey]: null })}
+          />
+        ) : null
+      }
       control={
-        connectedEnvironments.length === 0 ? (
+        !hasServerTargets ? (
           <span className="text-sm text-muted-foreground">
             <T>Connect an environment first.</T>
           </span>
+        ) : !hasProvider ? (
+          <span className="text-sm text-muted-foreground">
+            <T>No text generation providers available.</T>
+          </span>
         ) : (
-          <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
-            {dedicated && (!hasProvider || !instanceEntry) ? (
-              <span className="text-sm text-muted-foreground">
-                <T>No text generation providers available.</T>
-              </span>
-            ) : null}
-            {dedicated && hasProvider && instanceEntry ? (
-              <>
-                <ProviderModelPicker
-                  environmentId={environment?.environmentId ?? null}
-                  activeInstanceId={selection.instanceId}
-                  model={selection.model}
-                  lockedProvider={null}
-                  instanceEntries={instanceEntries}
-                  modelOptionsByInstance={modelOptionsByInstance}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  getModelDisabledReason={modelDisabledReason}
-                  onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
-                  }
-                />
-                <TraitsPicker
-                  provider={instanceEntry.driverKind}
-                  models={instanceEntry.models}
-                  model={selection.model}
-                  modelOptions={selection.options ?? []}
-                  allowPromptInjectedEffort={false}
-                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  onModelOptionsChange={(options) =>
-                    setModel(createModelSelection(selection.instanceId, selection.model, options))
-                  }
-                />
-              </>
-            ) : null}
-            <Switch
-              checked={dedicated}
-              disabled={!dedicated && !hasProvider}
-              onCheckedChange={(checked) =>
-                updateSettings({
-                  plainLanguageTranslationModelSelection: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
-                    : null,
-                })
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <ProviderModelPicker
+              environmentId={environmentId}
+              activeInstanceId={selection.instanceId}
+              model={selection.model}
+              lockedProvider={null}
+              instanceEntries={instanceEntries}
+              modelOptionsByInstance={modelOptionsByInstance}
+              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              {...(mixed ? { triggerLabel: gt`Mixed` } : {})}
+              getModelDisabledReason={modelDisabledReason}
+              {...(onOpenProviderSetup ? { onOpenProviderSetup } : {})}
+              onInstanceModelChange={(instanceId, model) =>
+                saveModel(pickModelSelection(selection, instanceId, model))
               }
-              aria-label={gt`Use a separate plain-language translation model`}
             />
+            {instanceEntry ? (
+              <TraitsPicker
+                provider={instanceEntry.driverKind}
+                models={instanceEntry.models}
+                model={selection.model}
+                modelOptions={selection.options ?? []}
+                allowPromptInjectedEffort={false}
+                includePlanAgent={selectsPlanAgent(selection.options ?? [])}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onModelOptionsChange={(nextOptions) =>
+                  saveModel(
+                    createModelSelection(selection.instanceId, selection.model, nextOptions),
+                  )
+                }
+              />
+            ) : null}
+            {environmentId !== null && isTextGenerator ? (
+              <TextGeneratorTestButton
+                environmentId={environmentId}
+                instanceId={selection.instanceId}
+                model={selection.model}
+              />
+            ) : null}
           </div>
         )
       }
@@ -2203,7 +2290,12 @@ export function ThreadsSettingsPanel() {
     settings,
     providers: serverProviders.filter((provider) => provider.supportsTextGeneration !== false),
     projectId: target?.projectId ?? null,
-    selections: [settings.textGenerationModelSelection],
+    selections: [
+      settings.textGenerationModelSelection,
+      settings.sourceControlWriterModelSelection,
+      settings.speechPostProcessingModelSelection,
+      settings.plainLanguageTranslationModelSelection,
+    ],
   });
   const textGenerationProviders = textGenerationTargets.providers;
   const textGenerationModelSelection = resolveAppModelSelectionState(
@@ -2504,7 +2596,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["textGenerationModelSelection"]}
           {...setting("text-generation-model")}
-          description={gt`For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.`}
+          description={gt`Used for thread titles and as the default fallback for the scenarios below. Direct API text generators added in Providers also appear here.`}
           resetAction={
             hasServerTargets && isTextGenerationModelDirty ? (
               <SettingResetButton
@@ -2602,9 +2694,84 @@ export function ThreadsSettingsPanel() {
                     }}
                   />
                 ) : null}
+                {environmentId !== null &&
+                Object.hasOwn(settings.textGenerators, textGenInstanceId) ? (
+                  <TextGeneratorTestButton
+                    environmentId={environmentId}
+                    instanceId={textGenInstanceId}
+                    model={textGenModel}
+                  />
+                ) : null}
               </div>
             )
           }
+        />
+        <DedicatedTextGenerationModelRow
+          settingKey="sourceControlWriterModelSelection"
+          title={gt`Commits, pull requests & branch names`}
+          description={gt`Model used to write commit messages, pull request descriptions, and branch names.`}
+          resetAriaLabel={gt`Reset source control writer model to follow default`}
+          saveErrorTitle={gt`Source control writer model not saved`}
+          environmentId={environmentId}
+          projectId={target?.projectId ?? null}
+          hasServerTargets={hasServerTargets}
+          textGenerationTargets={textGenerationTargets}
+          modelDisabledReason={textGenerationModelDisabledReason}
+          {...(environmentId
+            ? {
+                onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
+                  void navigate({
+                    to: "/settings/providers",
+                    search: { environmentId, instanceId },
+                  });
+                },
+              }
+            : {})}
+        />
+        <DedicatedTextGenerationModelRow
+          settingKey="speechPostProcessingModelSelection"
+          title={gt`Voice transcript cleanup`}
+          description={gt`Model used to clean up voice dictation transcripts.`}
+          resetAriaLabel={gt`Reset voice cleanup model to follow default`}
+          saveErrorTitle={gt`Cleanup model not saved`}
+          environmentId={environmentId}
+          projectId={target?.projectId ?? null}
+          hasServerTargets={hasServerTargets}
+          textGenerationTargets={textGenerationTargets}
+          modelDisabledReason={textGenerationModelDisabledReason}
+          {...(environmentId
+            ? {
+                onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
+                  void navigate({
+                    to: "/settings/providers",
+                    search: { environmentId, instanceId },
+                  });
+                },
+              }
+            : {})}
+        />
+        <DedicatedTextGenerationModelRow
+          settingKey="plainLanguageTranslationModelSelection"
+          id={setting("plain-language-translation-model").id}
+          title={setting("plain-language-translation-model").title}
+          description={gt`Model used when translating assistant replies into plain language.`}
+          resetAriaLabel={gt`Reset plain-language translation model to follow default`}
+          saveErrorTitle={gt`Translation model not saved`}
+          environmentId={environmentId}
+          projectId={target?.projectId ?? null}
+          hasServerTargets={hasServerTargets}
+          textGenerationTargets={textGenerationTargets}
+          modelDisabledReason={textGenerationModelDisabledReason}
+          {...(environmentId
+            ? {
+                onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
+                  void navigate({
+                    to: "/settings/providers",
+                    search: { environmentId, instanceId },
+                  });
+                },
+              }
+            : {})}
         />
         <PromptSuggestionsRow />
         <AdvancedSettings

@@ -19654,11 +19654,11 @@
   "18b71ad624469523": "Återställ var subagenter och sidochattar öppnas till standard",
   "8467ff4782eb3d00": "Sidopanel",
   "2843b5e02c1d158e": "Huvudvy",
-  "326e0a95e2724073": "Översättning till klarspråk",
   "67ade6d93560c517": "Skärmläsare",
-  "248ac0b271d0888a": "Översättningsmodellen sparades inte",
-  "8fe875583f0f15df": "Modell som används för att översätta assistentens svar till klarspråk. När inaktiverad används textgenereringsmodellen som är konfigurerad för denna miljö.",
-  "335e71c729a4b2a5": "Använd en separat modell för klarspråksöversättning",
+  "556b71b743d5bfd8": "Modelltestet misslyckades",
+  "82a36168f3758147": "Modelltestet lyckades",
+  "4d02dbcf8535e39d": [["model"], " svarade. Det fungerar."],
+  "3683fad47d7b04d1": [["description"], " Följer för närvarande standardmodellen ovan."],
   "f81a46ae2bdf1781": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "d9507e2ba61f5d8a": "Återställ verktygsanrop i chatten till standard",
   "c805c04e419a7bda": "Vad en skärmläsare hör från den öppna tråden: när en omgång startar, behöver dig och avslutas. Status och meddelanden lägger till vad agenten skriver före sitt sista meddelande. Allt lägger till varje steg.",
@@ -19706,9 +19706,20 @@
   "35529621835469c0": "All ny aktivitet markerar automatiskt en tråd som ej klar.",
   "a615ef88ebb1a9d0": "Inaktivitet markerar inte trådar med en pull request som klara. Merge och stängning gör det fortfarande.",
   "2817cd8f9d90912d": "Textgenerering",
-  "2853fd05d87932f7": "För trådtitlar och annan genererad text. Versionshantering har en egen inställning. Textgeneratorer från Leverantörer visas också här.",
+  "7907a8e3a9567844": "Används för trådtitlar och som standardreserv för scenarierna nedan. Direkta API-textgeneratorer från Leverantörer visas också här.",
   "539e8eba01e1978b": "Återställ modell för textgenerering till standard",
   "05747a6c1e5a21d8": "Modellen för textgenerering sparades inte",
+  "797fe78bb38c1306": "Commits, pull requests och grennamn",
+  "979a27fef0771f66": "Modell som används för att skriva commit-meddelanden, PR-beskrivningar och grennamn.",
+  "587a16b0479ff486": "Återställ modell för versionshantering till standard",
+  "bfd67f86669476ae": "Modellen för versionshanteringstexter sparades inte",
+  "59380ed34b3c571f": "Rensning av rösttranskriptioner",
+  "43e6d810ad333471": "Modell som används för att städa transkriberingar från röstdiktering.",
+  "5ab5139834387917": "Återställ röststädmodell till standard",
+  "a723a1d6aaf921e4": "Rensningsmodellen sparades inte",
+  "1abb58e43a9f3732": "Modell som används för att översätta assistentens svar till klarspråk.",
+  "0a09d2368688628a": "Återställ modell för klarspråksöversättning till standard",
+  "248ac0b271d0888a": "Översättningsmodellen sparades inte",
   "cd3bbca43f9ed096": "De valda målen använder olika strömningslägen.",
   "8875da1dd20012e8": "Återställ strömning av svar till standard",
   "474db3fce8eb73f9": "Uppdateringar",
@@ -19755,6 +19766,7 @@
   "c711b55bc1500f08": "Styr om",
   "e79128045796685d": "Sidopanel",
   "d81dc62319ba223e": "Huvudvy",
+  "f7c3ae7a79ede728": "Testa",
   "c893707203cb6aee": "Anslut en miljö först.",
   "5fe5a45199fa9c07": "Inga leverantörer för textgenerering tillgängliga.",
   "54139af0114a2729": "Rött och grönt (standard)",
@@ -20552,7 +20564,6 @@
   "851cfdd5c0526192": "Återställ mallar för pull requests till standard",
   "1bc708752a0c225c": "Följ mallar för pull requests",
   "4125238369262ae7": "Modell för commit-meddelanden, text i pull requests och namn på grenar eller bokmärken. När den är inaktiverad används modellen för textgenerering som konfigurerats för miljön.",
-  "bfd67f86669476ae": "Modellen för versionshanteringstexter sparades inte",
   "33e5bc3860f0adaf": "Skrivmodellen sparades inte",
   "3bf1007d65221692": "Använd en separat modell för versionshanteringstexter",
   "a126620439bdc9f2": "Tillämpa instruktionerna på alla",
@@ -20756,7 +20767,6 @@
   "87fb0a5eaba4f3c3": ["Körs: ", ["url"]],
   "e5de18ea241cee1e": "Körning: inaktiverad",
   "6d0831556a517821": "Skicka spårningar, mätvärden och loggar till en OTLP HTTP-mottagare. Starta om servern för att tillämpa. Miljövariabler åsidosätter de här inställningarna.",
-  "f7c3ae7a79ede728": "Testa",
   "32714b603fb8d007": [
     "Körs: ",
     {
@@ -20786,55 +20796,38 @@
       }
     }
   ],
-  "9d751177d2dfe094": "Anslut",
-  "1be0173cb31a7f78": "Använd den",
-  "55691ca2a2110600": "Trådtitlar och annan genererad text",
-  "2445d23d94ec5409": "Commit-meddelanden, pull requests och grennamn",
-  "59380ed34b3c571f": "Rensning av rösttranskriptioner",
   "6cb5f2443c1202cc": "Inga textgeneratorer än",
-  "797a847b60405422": "Lägg till ett modell-API för att skriva trådtitlar, commit-meddelanden och annan kort text utan att starta en kodagent.",
+  "622f3cd0d853de73": "Lägg till en API-modellleverantör här och välj sedan dess modeller för varje uppgift i Inställningar → Trådar.",
   "6cd8b646b9e46f4f": "Av · ",
   "9f06f839d33cb550": ["Fler åtgärder för ", ["name"]],
-  "0faf99576edf98ea": "Lägg till en textgenerator",
-  "cb48e98d00817f82": "Skriver trådtitlar, commit-meddelanden och annan kort text utan att starta en kodagent. Din API-nyckel lagras i den här miljön.",
-  "cb36fd455e309749": "Tjänst",
-  "88f5cba93a760f4f": "API-nyckel (valfritt)",
-  "ffbf921b3789f430": "t.ex. Min lokala modell",
-  "bae6d4da2ef6cb25": [
+  "bde9e40c80e13334": ["Sparade ", ["name"]],
+  "45083be9b5ac873c": ["Anslöt ", ["name"]],
+  "6428aabd293bdf90": [
     [
       "count",
       "plural",
       {
-        "one": [
-          ["name"],
-          " är ansluten och listar ",
-          ["count"],
-          " modell. Byt valfria av de här till den, eller behåll det de använder nu."
-        ],
-        "other": [
-          ["name"],
-          " är ansluten och listar ",
-          ["count"],
-          " modeller. Byt valfria av de här till den, eller behåll det de använder nu."
-        ]
+        "one": [["count"], " modell tillgänglig. Välj modeller i Inställningar → Trådar."],
+        "other": [["count"], " modeller tillgängliga. Välj modeller i Inställningar → Trådar."]
       }
     ]
   ],
-  "62ed9af1f3e53073": "Spara och fortsätt",
+  "0faf99576edf98ea": "Lägg till en textgenerator",
+  "3b03a2aec5accbc8": "Anslut en direkt API-modellleverantör. Din API-nyckel sparas i denna miljö och modellerna blir tillgängliga i Inställningar → Trådar.",
+  "cb36fd455e309749": "Tjänst",
+  "88f5cba93a760f4f": "API-nyckel (valfritt)",
+  "ffbf921b3789f430": "t.ex. Min lokala modell",
   "9ad488fdfbc6d6b0": ["Kunde inte läsa in modeller för ", ["name"]],
   "58515932773d9d0e": ["Modeller för ", ["name"]],
   "b396d0685d40620a": "Modellistan kunde inte läsas in.",
   "760ab7c557e51486": "Läser in modellistan.",
-  "a7b6785a711810c2": [
+  "6f3b0e6906d6cb60": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " modell tillgänglig. Välj den i en modellväljare för textgenerering."],
-        "other": [
-          ["count"],
-          " modeller tillgängliga. Välj en i en modellväljare för textgenerering."
-        ]
+        "one": [["count"], " modell tillgänglig. Välj modeller i Inställningar → Trådar."],
+        "other": [["count"], " modeller tillgängliga. Välj modeller i Inställningar → Trådar."]
       }
     ]
   ],
@@ -20861,14 +20854,6 @@
   "c732b08a5fa8c3d7": "Bas-URL",
   "3953d1cccd71ab7e": "Namn (valfritt)",
   "ab87d14b862648c5": "Textgeneratorn finns inte längre.",
-  "9d9bb2b3999c408b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " svarade. Det fungerar."
-  ],
-  "74718b8533319acb": "Följer modellen för textgenerering",
   "726e44c1a56e4a44": "Bakgrund",
   "89d6e86f80c8fc6b": "Verktygsfältets bakgrund",
   "27fa2e889df0f1ce": "Verktygsfältets text",
@@ -21312,7 +21297,6 @@
   "7fe127faedc0decb": "Används av alla som dikterar i den här miljön.",
   "f7f02a74c7e47854": "projektordlistan",
   "d2ab60edcbe5bf62": "den gemensamma ordlistan",
-  "a723a1d6aaf921e4": "Rensningsmodellen sparades inte",
   "cd9b1c1e88f7f0e7": "Rensningsmodell",
   "d3b8e536205dde84": "Modell för rensning av transkriptioner, till exempel en billigare eller snabbare. När den är inaktiverad används modellen för textgenerering som konfigurerats för miljön.",
   "cb68cc443bde7c35": "Använd en separat rensningsmodell",
@@ -21671,7 +21655,7 @@
   "299583213d216715": "skala förminska 2000px original full upplösning foto skärmdump uppladdning redigerare",
   "f4746c09bca05263": "kö styr om pågående omgång skicka standardbeteende inmatningsfält",
   "638e14382e89a758": "subagent sidochatt länkad tråd klick högerpanel sidopanel huvudvy kommando ctrl mittenklick",
-  "9803cc574d3080c5": "Modell för klarspråksöversättning",
+  "326e0a95e2724073": "Översättning till klarspråk",
   "4ee1a0f82c674a7b": "översätt klarspråk svar assistent modell leverantör",
   "dc537c6650e2c7b3": "installerade cli versioner nyare tillgänglig codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "återuppta pågående aktiv avbrutet arbete omstart starta om dator krasch skrivbord uppdatering automatiskt",
@@ -21689,7 +21673,8 @@
   "0c4d2d7a98d21e38": "fråga före tråd andra klick inline-åtgärd",
   "897996e9c77ad677": "fråga före tråd chatthistorik",
   "d5a157cc8a5c372f": "bekräftelse skrivbordsapp avsluta direkt håll dubbelklicka tryck två gånger",
-  "2446344cc0192553": "genererade trådtitlar versionshantering innehåll standardleverantör",
+  "dc24388b733e1599": "Trådtitlar och standard",
+  "23215f585b2144f3": "textgenerering modell trådtitlar standard leverantör",
   "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext",
   "d503b7b5c884e329": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
   "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",

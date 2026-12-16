@@ -974,8 +974,8 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "plain-language-translation-model",
-    title: msg("Plain-language translation model"),
-    to: "/settings/chat",
+    title: msg("Plain-language translation"),
+    to: "/settings/threads",
     scope: "environment",
     searchTerms: [msg("translate plain language human readable assistant reply model provider")],
   },
@@ -1097,10 +1097,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "text-generation-model",
-    title: msg("Text generation model"),
+    title: msg("Thread titles & default"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("generated thread titles source control content default provider")],
+    searchTerms: [
+      msg("text generation model generated thread titles source control content default provider"),
+    ],
   },
   {
     id: "prompt-suggestions",

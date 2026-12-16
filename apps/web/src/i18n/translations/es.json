@@ -19771,11 +19771,11 @@
   "18b71ad624469523": "Restablecer dónde se abren los subagentes y chats laterales al valor predeterminado",
   "8467ff4782eb3d00": "Panel lateral",
   "2843b5e02c1d158e": "Vista principal",
-  "326e0a95e2724073": "Traducción a lenguaje sencillo",
   "67ade6d93560c517": "Lector de pantalla",
-  "248ac0b271d0888a": "Modelo de traducción no guardado",
-  "8fe875583f0f15df": "Modelo usado para traducir respuestas del asistente a lenguaje sencillo. Si está desactivado, usa el modelo de generación de texto configurado para este entorno.",
-  "335e71c729a4b2a5": "Usar un modelo separado para traducción a lenguaje sencillo",
+  "556b71b743d5bfd8": "Error en la prueba del modelo",
+  "82a36168f3758147": "Prueba del modelo exitosa",
+  "4d02dbcf8535e39d": [["model"], " respondió. Funciona."],
+  "3683fad47d7b04d1": [["description"], " Actualmente sigue el modelo predeterminado de arriba."],
   "f81a46ae2bdf1781": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "d9507e2ba61f5d8a": "Restablecer las llamadas a herramientas en el chat al valor predeterminado",
   "c805c04e419a7bda": "Lo que oye un lector de pantalla del hilo abierto: el inicio de un turno, cuando te necesita y su final. Estado y mensajes añade lo que el agente escribe antes de su último mensaje. Todo añade cada paso.",
@@ -19823,9 +19823,20 @@
   "35529621835469c0": "Cualquier actividad nueva quita automáticamente un hilo de resueltos.",
   "a615ef88ebb1a9d0": "La inactividad no resuelve los hilos con pull request. Fusionar y cerrar sí.",
   "2817cd8f9d90912d": "Generación de texto",
-  "2853fd05d87932f7": "Para los títulos de hilos y otros textos generados. El control de versiones tiene su propio ajuste. Los generadores de texto de Proveedores también aparecen aquí.",
+  "7907a8e3a9567844": "Se usa para títulos de hilos y como respaldo predeterminado para los escenarios siguientes. Los generadores de texto por API directa de Proveedores también aparecen aquí.",
   "539e8eba01e1978b": "Restablecer el modelo de generación de texto al valor predeterminado",
   "05747a6c1e5a21d8": "No se guardó el modelo de generación de texto",
+  "797fe78bb38c1306": "Commits, pull requests y nombres de ramas",
+  "979a27fef0771f66": "Modelo usado para redactar mensajes de commit, descripciones de pull requests y nombres de ramas.",
+  "587a16b0479ff486": "Restablecer modelo de control de versiones al predeterminado",
+  "bfd67f86669476ae": "No se guardó el modelo de escritura para el control de versiones",
+  "59380ed34b3c571f": "Limpieza de transcripciones de voz",
+  "43e6d810ad333471": "Modelo usado para limpiar transcripciones de dictado por voz.",
+  "5ab5139834387917": "Restablecer modelo de limpieza de voz al predeterminado",
+  "a723a1d6aaf921e4": "No se guardó el modelo de limpieza",
+  "1abb58e43a9f3732": "Modelo usado al traducir respuestas del asistente a lenguaje sencillo.",
+  "0a09d2368688628a": "Restablecer modelo de traducción a lenguaje sencillo al predeterminado",
+  "248ac0b271d0888a": "Modelo de traducción no guardado",
   "cd3bbca43f9ed096": "Los destinos seleccionados usan modos de streaming distintos.",
   "8875da1dd20012e8": "Restablecer el streaming de respuestas al valor predeterminado",
   "474db3fce8eb73f9": "Actualizaciones",
@@ -19872,6 +19883,7 @@
   "c711b55bc1500f08": "Redirigir",
   "e79128045796685d": "Panel lateral",
   "d81dc62319ba223e": "Vista principal",
+  "f7c3ae7a79ede728": "Probar",
   "c893707203cb6aee": "Primero conecta un entorno.",
   "5fe5a45199fa9c07": "No hay proveedores de generación de texto disponibles.",
   "54139af0114a2729": "Rojo y verde (predeterminado)",
@@ -20666,7 +20678,6 @@
   "851cfdd5c0526192": "Restablecer las plantillas de pull request al valor predeterminado",
   "1bc708752a0c225c": "Seguir las plantillas de pull request",
   "4125238369262ae7": "Modelo para los mensajes de commit, el texto de las pull requests y los nombres de ramas o marcadores. Si está desactivado, se usa el modelo de generación de texto configurado para este entorno.",
-  "bfd67f86669476ae": "No se guardó el modelo de escritura para el control de versiones",
   "33e5bc3860f0adaf": "No se guardó el modelo de escritura",
   "3bf1007d65221692": "Usar un modelo de escritura distinto para el control de versiones",
   "a126620439bdc9f2": "Aplicar las instrucciones a todos",
@@ -20870,7 +20881,6 @@
   "87fb0a5eaba4f3c3": ["En ejecución: ", ["url"]],
   "e5de18ea241cee1e": "En ejecución: desactivado",
   "6d0831556a517821": "Envía trazas, métricas y registros a un receptor OTLP HTTP. Reinicia el servidor para aplicarlo. Las variables de entorno anulan estos ajustes.",
-  "f7c3ae7a79ede728": "Probar",
   "32714b603fb8d007": [
     "En ejecución: ",
     {
@@ -20900,58 +20910,38 @@
       }
     }
   ],
-  "9d751177d2dfe094": "Conectar",
-  "1be0173cb31a7f78": "Usarlo",
-  "55691ca2a2110600": "Títulos de hilos y otros textos generados",
-  "2445d23d94ec5409": "Mensajes de commit, pull requests y nombres de ramas",
-  "59380ed34b3c571f": "Limpieza de transcripciones de voz",
   "6cb5f2443c1202cc": "Aún no hay generadores de texto",
-  "797a847b60405422": "Añade una API de modelos para escribir títulos de hilos, mensajes de commit y otros textos breves sin iniciar un agente de código.",
+  "622f3cd0d853de73": "Agrega aquí un proveedor de API de modelos y luego asigna sus modelos a cada tarea en Configuración → Hilos.",
   "6cd8b646b9e46f4f": "Desactivado · ",
   "9f06f839d33cb550": ["Más acciones para ", ["name"]],
-  "0faf99576edf98ea": "Añadir un generador de texto",
-  "cb48e98d00817f82": "Escribe títulos de hilos, mensajes de commit y otros textos breves sin iniciar un agente de código. Tu clave de API se guarda en este entorno.",
-  "cb36fd455e309749": "Servicio",
-  "88f5cba93a760f4f": "Clave de API (opcional)",
-  "ffbf921b3789f430": "p. ej., Mi modelo local",
-  "bae6d4da2ef6cb25": [
+  "bde9e40c80e13334": [["name"], " guardado"],
+  "45083be9b5ac873c": [["name"], " conectado"],
+  "6428aabd293bdf90": [
     [
       "count",
       "plural",
       {
-        "one": [
-          ["name"],
-          " está conectado y ofrece ",
-          ["count"],
-          " modelo. Cambia cualquiera de estos a él o mantén lo que usan ahora."
-        ],
-        "other": [
-          ["name"],
-          " está conectado y ofrece ",
-          ["count"],
-          " modelos. Cambia cualquiera de estos a él o mantén lo que usan ahora."
-        ]
+        "one": [["count"], " modelo disponible. Elige modelos en Configuración → Hilos."],
+        "other": [["count"], " modelos disponibles. Elige modelos en Configuración → Hilos."]
       }
     ]
   ],
-  "62ed9af1f3e53073": "Guardar y continuar",
+  "0faf99576edf98ea": "Añadir un generador de texto",
+  "3b03a2aec5accbc8": "Conecta un proveedor directo de API de modelos. Tu clave API se guarda en este entorno y sus modelos quedan disponibles en Configuración → Hilos.",
+  "cb36fd455e309749": "Servicio",
+  "88f5cba93a760f4f": "Clave de API (opcional)",
+  "ffbf921b3789f430": "p. ej., Mi modelo local",
   "9ad488fdfbc6d6b0": ["No se pudieron cargar los modelos de ", ["name"]],
   "58515932773d9d0e": ["Modelos de ", ["name"]],
   "b396d0685d40620a": "No se pudo cargar la lista de modelos.",
   "760ab7c557e51486": "Cargando la lista de modelos.",
-  "a7b6785a711810c2": [
+  "6f3b0e6906d6cb60": [
     [
       "count",
       "plural",
       {
-        "one": [
-          ["count"],
-          " modelo disponible. Elige uno en un selector de modelo de generación de texto."
-        ],
-        "other": [
-          ["count"],
-          " modelos disponibles. Elige uno en un selector de modelo de generación de texto."
-        ]
+        "one": [["count"], " modelo disponible. Elige modelos en Configuración → Hilos."],
+        "other": [["count"], " modelos disponibles. Elige modelos en Configuración → Hilos."]
       }
     ]
   ],
@@ -20978,14 +20968,6 @@
   "c732b08a5fa8c3d7": "URL base",
   "3953d1cccd71ab7e": "Nombre (opcional)",
   "ab87d14b862648c5": "Este generador de texto ya no existe.",
-  "9d9bb2b3999c408b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " respondió. Funciona."
-  ],
-  "74718b8533319acb": "Sigue al modelo de generación de texto",
   "726e44c1a56e4a44": "Fondo",
   "89d6e86f80c8fc6b": "Fondo de la barra de herramientas",
   "27fa2e889df0f1ce": "Texto de la barra de herramientas",
@@ -21415,7 +21397,6 @@
   "7fe127faedc0decb": "Lo usan todos los que dictan en este entorno.",
   "f7f02a74c7e47854": "diccionario del proyecto",
   "d2ab60edcbe5bf62": "diccionario compartido",
-  "a723a1d6aaf921e4": "No se guardó el modelo de limpieza",
   "cd9b1c1e88f7f0e7": "Modelo de limpieza",
   "d3b8e536205dde84": "Modelo para limpiar las transcripciones, como uno más barato o más rápido. Si está desactivado, se usa el modelo de generación de texto configurado para este entorno.",
   "cb68cc443bde7c35": "Usar un modelo de limpieza distinto",
@@ -21774,7 +21755,7 @@
   "299583213d216715": "redimensionar escalar reducir 2000px original resolución completa foto captura subir editor",
   "f4746c09bca05263": "cola redirigir turno en ejecución enviar comportamiento predeterminado cuadro mensaje compositor",
   "638e14382e89a758": "subagente chat lateral hilo vinculado clic panel derecho panel lateral vista principal comando ctrl clic central",
-  "9803cc574d3080c5": "Modelo de traducción a lenguaje sencillo",
+  "326e0a95e2724073": "Traducción a lenguaje sencillo",
   "4ee1a0f82c674a7b": "traducir lenguaje sencillo respuesta asistente modelo proveedor",
   "dc537c6650e2c7b3": "instalado cli versiones más recientes disponibles codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "reanudar en ejecución activo interrumpido trabajo reiniciar máquina fallo actualización de escritorio automáticamente",
@@ -21792,7 +21773,8 @@
   "0c4d2d7a98d21e38": "preguntar antes hilo segundo clic acción en línea",
   "897996e9c77ad677": "preguntar antes hilo historial de chat",
   "d5a157cc8a5c372f": "confirmación app de escritorio salir directo mantener doble clic pulsar dos veces",
-  "2446344cc0192553": "títulos de hilos generados control de versiones contenido proveedor predeterminado",
+  "dc24388b733e1599": "Títulos de hilos y predeterminado",
+  "23215f585b2144f3": "generación de texto modelo títulos hilos predeterminado proveedor",
   "d2f2aa0fd4e21fc9": "tab complete autocompletar completado predecir siguiente prompt mensaje claude codex texto fantasma",
   "d503b7b5c884e329": "títulos de hilos generados prompt estilo personalizado nombres renombrar regenerar",
   "4a586e2689f2d497": "acerca de buscar actualizaciones descargar instalar actualizar versión",

@@ -19834,11 +19834,11 @@
   "18b71ad624469523": "Öffnungsort für Subagenten und Nebenchats auf Standard zurücksetzen",
   "8467ff4782eb3d00": "Seitenleiste",
   "2843b5e02c1d158e": "Hauptansicht",
-  "326e0a95e2724073": "Übersetzung in einfache Sprache",
   "67ade6d93560c517": "Screenreader",
-  "248ac0b271d0888a": "Übersetzungsmodell nicht gespeichert",
-  "8fe875583f0f15df": "Modell zum Übersetzen von Assistentenantworten in einfache Sprache. Wenn deaktiviert, wird das für diese Umgebung konfigurierte Textgenerierungsmodell verwendet.",
-  "335e71c729a4b2a5": "Separates Modell für Übersetzungen in einfache Sprache verwenden",
+  "556b71b743d5bfd8": "Modelltest fehlgeschlagen",
+  "82a36168f3758147": "Modelltest erfolgreich",
+  "4d02dbcf8535e39d": [["model"], " hat geantwortet. Es funktioniert."],
+  "3683fad47d7b04d1": [["description"], " Folgt derzeit dem Standardmodell oben."],
   "f81a46ae2bdf1781": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "d9507e2ba61f5d8a": "Tool-Aufrufe im Chat auf Standard zurücksetzen",
   "c805c04e419a7bda": "Was ein Screenreader vom geöffneten Thread hört: wenn eine Runde beginnt, dich braucht und endet. „Status und Nachrichten“ ergänzt, was der Agent vor seiner letzten Nachricht schreibt. „Alles“ ergänzt jeden Schritt.",
@@ -19886,9 +19886,20 @@
   "35529621835469c0": "Jede neue Aktivität hebt den Erledigt-Status eines Threads automatisch auf.",
   "a615ef88ebb1a9d0": "Inaktivität erledigt keine Threads mit Pull Request. Mergen und Schließen schon.",
   "2817cd8f9d90912d": "Textgenerierung",
-  "2853fd05d87932f7": "Für Thread-Titel und andere generierte Texte. Die Versionskontrolle hat eine eigene Einstellung. Textgeneratoren aus „Anbieter“ erscheinen ebenfalls hier.",
+  "7907a8e3a9567844": "Wird für Thread-Titel und als Standard-Fallback für die Szenarien unten verwendet. Direkte API-Textgeneratoren aus den Anbietern erscheinen hier ebenfalls.",
   "539e8eba01e1978b": "Modell für Textgenerierung auf Standard zurücksetzen",
   "05747a6c1e5a21d8": "Modell für Textgenerierung nicht gespeichert",
+  "797fe78bb38c1306": "Commits, Pull Requests & Branchnamen",
+  "979a27fef0771f66": "Modell zum Schreiben von Commit-Nachrichten, Pull-Request-Beschreibungen und Branchnamen.",
+  "587a16b0479ff486": "Quellcodeverwaltungs-Modell auf Standard zurücksetzen",
+  "bfd67f86669476ae": "Modell für Versionskontrolltexte nicht gespeichert",
+  "59380ed34b3c571f": "Bereinigung von Sprachtranskripten",
+  "43e6d810ad333471": "Modell zur Bereinigung von Sprachdiktat-Transkripten.",
+  "5ab5139834387917": "Sprachbereinigungsmodell auf Standard zurücksetzen",
+  "a723a1d6aaf921e4": "Bereinigungsmodell nicht gespeichert",
+  "1abb58e43a9f3732": "Modell zum Übersetzen von Assistentenantworten in einfache Sprache.",
+  "0a09d2368688628a": "Übersetzungsmodell auf Standard zurücksetzen",
+  "248ac0b271d0888a": "Übersetzungsmodell nicht gespeichert",
   "cd3bbca43f9ed096": "Die ausgewählten Ziele verwenden unterschiedliche Streaming-Modi.",
   "8875da1dd20012e8": "Antwort-Streaming auf Standard zurücksetzen",
   "474db3fce8eb73f9": "Updates",
@@ -19935,6 +19946,7 @@
   "c711b55bc1500f08": "Umlenken",
   "e79128045796685d": "Seitenleiste",
   "d81dc62319ba223e": "Hauptansicht",
+  "f7c3ae7a79ede728": "Testen",
   "c893707203cb6aee": "Verbinde zuerst eine Umgebung.",
   "5fe5a45199fa9c07": "Keine Anbieter für Textgenerierung verfügbar.",
   "54139af0114a2729": "Rot & Grün (Standard)",
@@ -20736,7 +20748,6 @@
   "851cfdd5c0526192": "Pull-Request-Vorlagen auf Standard zurücksetzen",
   "1bc708752a0c225c": "Pull-Request-Vorlagen befolgen",
   "4125238369262ae7": "Modell für Commit-Nachrichten, Pull-Request-Texte und Branch- oder Bookmark-Namen. Wenn deaktiviert, wird das für diese Umgebung konfigurierte Modell für Textgenerierung verwendet.",
-  "bfd67f86669476ae": "Modell für Versionskontrolltexte nicht gespeichert",
   "33e5bc3860f0adaf": "Schreibmodell nicht gespeichert",
   "3bf1007d65221692": "Separates Modell für Versionskontrolltexte verwenden",
   "a126620439bdc9f2": "Anweisungen auf alle anwenden",
@@ -20940,7 +20951,6 @@
   "87fb0a5eaba4f3c3": ["Aktiv: ", ["url"]],
   "e5de18ea241cee1e": "Laufend: Deaktiviert",
   "6d0831556a517821": "Traces, Metriken und Logs an einen OTLP-HTTP-Empfänger senden. Starte den Server neu, um es anzuwenden. Umgebungsvariablen überschreiben diese Einstellungen.",
-  "f7c3ae7a79ede728": "Testen",
   "32714b603fb8d007": [
     "Aktiv: ",
     {
@@ -20970,58 +20980,38 @@
       }
     }
   ],
-  "9d751177d2dfe094": "Verbinden",
-  "1be0173cb31a7f78": "Verwenden",
-  "55691ca2a2110600": "Thread-Titel und andere generierte Texte",
-  "2445d23d94ec5409": "Commit-Nachrichten, Pull Requests und Branch-Namen",
-  "59380ed34b3c571f": "Bereinigung von Sprachtranskripten",
   "6cb5f2443c1202cc": "Noch keine Textgeneratoren",
-  "797a847b60405422": "Füge eine Modell-API hinzu, um Thread-Titel, Commit-Nachrichten und andere kurze Texte zu schreiben, ohne einen Coding-Agenten zu starten.",
+  "622f3cd0d853de73": "Füge hier einen Modell-API-Anbieter hinzu und weise seine Modelle unter Einstellungen → Threads den Textgenerierungsaufgaben zu.",
   "6cd8b646b9e46f4f": "Aus · ",
   "9f06f839d33cb550": ["Weitere Aktionen für ", ["name"]],
-  "0faf99576edf98ea": "Textgenerator hinzufügen",
-  "cb48e98d00817f82": "Schreibt Thread-Titel, Commit-Nachrichten und andere kurze Texte, ohne einen Coding-Agenten zu starten. Dein API-Schlüssel wird in dieser Umgebung gespeichert.",
-  "cb36fd455e309749": "Dienst",
-  "88f5cba93a760f4f": "API-Schlüssel (optional)",
-  "ffbf921b3789f430": "z. B. Mein lokales Modell",
-  "bae6d4da2ef6cb25": [
+  "bde9e40c80e13334": [["name"], " gespeichert"],
+  "45083be9b5ac873c": [["name"], " verbunden"],
+  "6428aabd293bdf90": [
     [
       "count",
       "plural",
       {
-        "one": [
-          ["name"],
-          " ist verbunden und listet ",
-          ["count"],
-          " Modell. Stelle beliebige dieser Einträge darauf um oder behalte, was sie jetzt verwenden."
-        ],
-        "other": [
-          ["name"],
-          " ist verbunden und listet ",
-          ["count"],
-          " Modelle. Stelle beliebige dieser Einträge darauf um oder behalte, was sie jetzt verwenden."
-        ]
+        "one": [["count"], " Modell verfügbar. Wähle Modelle unter Einstellungen → Threads."],
+        "other": [["count"], " Modelle verfügbar. Wähle Modelle unter Einstellungen → Threads."]
       }
     ]
   ],
-  "62ed9af1f3e53073": "Speichern und fortfahren",
+  "0faf99576edf98ea": "Textgenerator hinzufügen",
+  "3b03a2aec5accbc8": "Verbinde einen direkten Modell-API-Anbieter. Dein API-Schlüssel wird in dieser Umgebung gespeichert und die Modelle stehen unter Einstellungen → Threads bereit.",
+  "cb36fd455e309749": "Dienst",
+  "88f5cba93a760f4f": "API-Schlüssel (optional)",
+  "ffbf921b3789f430": "z. B. Mein lokales Modell",
   "9ad488fdfbc6d6b0": [["name"], "-Modelle konnten nicht geladen werden"],
   "58515932773d9d0e": [["name"], "-Modelle"],
   "b396d0685d40620a": "Die Modellliste konnte nicht geladen werden.",
   "760ab7c557e51486": "Die Modellliste wird geladen.",
-  "a7b6785a711810c2": [
+  "6f3b0e6906d6cb60": [
     [
       "count",
       "plural",
       {
-        "one": [
-          ["count"],
-          " Modell verfügbar. Wähle es in einer Modellauswahl für Textgenerierung."
-        ],
-        "other": [
-          ["count"],
-          " Modelle verfügbar. Wähle eines in einer Modellauswahl für Textgenerierung."
-        ]
+        "one": [["count"], " Modell verfügbar. Wähle Modelle unter Einstellungen → Threads."],
+        "other": [["count"], " Modelle verfügbar. Wähle Modelle unter Einstellungen → Threads."]
       }
     ]
   ],
@@ -21047,14 +21037,6 @@
   "c732b08a5fa8c3d7": "Basis-URL",
   "3953d1cccd71ab7e": "Name (optional)",
   "ab87d14b862648c5": "Dieser Textgenerator existiert nicht mehr.",
-  "9d9bb2b3999c408b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " hat geantwortet. Es funktioniert."
-  ],
-  "74718b8533319acb": "Folgt dem Modell für Textgenerierung",
   "726e44c1a56e4a44": "Hintergrund",
   "89d6e86f80c8fc6b": "Hintergrund der Werkzeugleiste",
   "27fa2e889df0f1ce": "Text der Werkzeugleiste",
@@ -21497,7 +21479,6 @@
   "7fe127faedc0decb": "Wird von allen verwendet, die in dieser Umgebung diktieren.",
   "f7f02a74c7e47854": "Projektwörterbuch",
   "d2ab60edcbe5bf62": "gemeinsames Wörterbuch",
-  "a723a1d6aaf921e4": "Bereinigungsmodell nicht gespeichert",
   "cd9b1c1e88f7f0e7": "Bereinigungsmodell",
   "d3b8e536205dde84": "Modell für die Bereinigung von Transkripten, etwa ein günstigeres oder schnelleres. Wenn deaktiviert, wird das für diese Umgebung konfigurierte Modell für Textgenerierung verwendet.",
   "cb68cc443bde7c35": "Separates Bereinigungsmodell verwenden",
@@ -21859,7 +21840,7 @@
   "299583213d216715": "skalieren verkleinern 2000px original volle auflösung foto screenshot upload eingabefeld",
   "f4746c09bca05263": "warteschlange einreihen umlenken laufende runde senden standardverhalten eingabefeld",
   "638e14382e89a758": "subagent nebenchat verknüpfter thread klick rechte leiste seitenleiste hauptansicht befehl strg mittelklick",
-  "9803cc574d3080c5": "Modell für einfache Sprache",
+  "326e0a95e2724073": "Übersetzung in einfache Sprache",
   "4ee1a0f82c674a7b": "übersetzen einfache sprache antwort modell anbieter",
   "dc537c6650e2c7b3": "installierte cli versionen neuer verfügbar codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "fortsetzen laufende aktive unterbrochene arbeit neustart rechner absturz desktop update automatisch",
@@ -21877,7 +21858,8 @@
   "0c4d2d7a98d21e38": "vorher fragen thread zweiter klick inline aktion",
   "897996e9c77ad677": "vorher fragen thread chatverlauf",
   "d5a157cc8a5c372f": "bestätigung desktop app beenden direkt halten doppelklick zweimal drücken",
-  "2446344cc0192553": "generierte thread-titel versionskontrolle inhalt standard anbieter",
+  "dc24388b733e1599": "Thread-Titel & Standard",
+  "23215f585b2144f3": "textgenerierung modell thread titel standard anbieter",
   "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text",
   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",

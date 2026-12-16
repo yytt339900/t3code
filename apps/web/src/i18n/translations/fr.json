@@ -19868,11 +19868,11 @@
   "18b71ad624469523": "Réinitialiser l’emplacement d’ouverture des sous-agents et discussions annexes à la valeur par défaut",
   "8467ff4782eb3d00": "Panneau latéral",
   "2843b5e02c1d158e": "Vue principale",
-  "326e0a95e2724073": "Traduction en langage simple",
   "67ade6d93560c517": "Lecteur d’écran",
-  "248ac0b271d0888a": "Modèle de traduction non enregistré",
-  "8fe875583f0f15df": "Modèle utilisé pour traduire les réponses de l’assistant en langage simple. Lorsqu’il est désactivé, utilise le modèle de génération de texte configuré pour cet environnement.",
-  "335e71c729a4b2a5": "Utiliser un modèle distinct pour la traduction en langage simple",
+  "556b71b743d5bfd8": "Échec du test du modèle",
+  "82a36168f3758147": "Test du modèle réussi",
+  "4d02dbcf8535e39d": [["model"], " a répondu. Cela fonctionne."],
+  "3683fad47d7b04d1": [["description"], " Suit actuellement le modèle par défaut ci-dessus."],
   "f81a46ae2bdf1781": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
   "d9507e2ba61f5d8a": "Réinitialiser les appels d’outils dans la discussion à la valeur par défaut",
   "c805c04e419a7bda": "Ce que le lecteur d’écran annonce du fil ouvert : le début d’un tour, quand il a besoin de vous, et sa fin. Statut et messages ajoute ce que l’agent écrit avant son dernier message. Tout ajoute chaque étape.",
@@ -19920,9 +19920,20 @@
   "35529621835469c0": "Toute nouvelle activité rouvre automatiquement un fil clos.",
   "a615ef88ebb1a9d0": "L’inactivité ne clôt pas les fils qui ont une pull request. La fusion et la fermeture le font toujours.",
   "2817cd8f9d90912d": "Génération de texte",
-  "2853fd05d87932f7": "Pour les titres des fils et les autres textes générés. La gestion de versions a son propre paramètre. Les générateurs de texte des Fournisseurs apparaissent aussi ici.",
+  "7907a8e3a9567844": "Utilisé pour les titres de fils et comme modèle par défaut pour les scénarios ci-dessous. Les générateurs de texte par API directe ajoutés dans Fournisseurs apparaissent aussi ici.",
   "539e8eba01e1978b": "Réinitialiser le modèle de génération de texte à la valeur par défaut",
   "05747a6c1e5a21d8": "Modèle de génération de texte non enregistré",
+  "797fe78bb38c1306": "Commits, pull requests et noms de branches",
+  "979a27fef0771f66": "Modèle utilisé pour rédiger les messages de commit, descriptions de pull requests et noms de branches.",
+  "587a16b0479ff486": "Réinitialiser le modèle de contrôle de version sur le modèle par défaut",
+  "bfd67f86669476ae": "Modèle de rédaction pour la gestion de versions non enregistré",
+  "59380ed34b3c571f": "Nettoyage des transcriptions vocales",
+  "43e6d810ad333471": "Modèle utilisé pour nettoyer les transcriptions vocales.",
+  "5ab5139834387917": "Réinitialiser le modèle de nettoyage vocal sur le modèle par défaut",
+  "a723a1d6aaf921e4": "Modèle de nettoyage non enregistré",
+  "1abb58e43a9f3732": "Modèle utilisé pour traduire les réponses de l’assistant en langage simple.",
+  "0a09d2368688628a": "Réinitialiser le modèle de traduction en langage simple sur le modèle par défaut",
+  "248ac0b271d0888a": "Modèle de traduction non enregistré",
   "cd3bbca43f9ed096": "Les cibles sélectionnées utilisent des modes d’affichage progressif différents.",
   "8875da1dd20012e8": "Réinitialiser le streaming des réponses à la valeur par défaut",
   "474db3fce8eb73f9": "Mises à jour",
@@ -19969,6 +19980,7 @@
   "c711b55bc1500f08": "Réorienter",
   "e79128045796685d": "Panneau latéral",
   "d81dc62319ba223e": "Vue principale",
+  "f7c3ae7a79ede728": "Tester",
   "c893707203cb6aee": "Connectez d’abord un environnement.",
   "5fe5a45199fa9c07": "Aucun fournisseur de génération de texte disponible.",
   "54139af0114a2729": "Rouge et vert (par défaut)",
@@ -20766,7 +20778,6 @@
   "851cfdd5c0526192": "Réinitialiser les modèles de pull request à la valeur par défaut",
   "1bc708752a0c225c": "Suivre les modèles de pull request",
   "4125238369262ae7": "Modèle pour les messages de commit, le texte des pull requests et les noms de branche ou de bookmark. Désactivé, le modèle de génération de texte configuré pour cet environnement est utilisé.",
-  "bfd67f86669476ae": "Modèle de rédaction pour la gestion de versions non enregistré",
   "33e5bc3860f0adaf": "Modèle de rédaction non enregistré",
   "3bf1007d65221692": "Utiliser un modèle de rédaction distinct pour la gestion de versions",
   "a126620439bdc9f2": "Appliquer les instructions à tous",
@@ -20970,7 +20981,6 @@
   "87fb0a5eaba4f3c3": ["En cours : ", ["url"]],
   "e5de18ea241cee1e": "Exécution : désactivée",
   "6d0831556a517821": "Envoie les traces, métriques et journaux à un récepteur OTLP HTTP. Redémarrez le serveur pour appliquer. Les variables d’environnement remplacent ces paramètres.",
-  "f7c3ae7a79ede728": "Tester",
   "32714b603fb8d007": [
     "En cours : ",
     {
@@ -21000,58 +21010,38 @@
       }
     }
   ],
-  "9d751177d2dfe094": "Connexion",
-  "1be0173cb31a7f78": "L’utiliser",
-  "55691ca2a2110600": "Titres des fils et autres textes générés",
-  "2445d23d94ec5409": "Messages de commit, pull requests et noms de branche",
-  "59380ed34b3c571f": "Nettoyage des transcriptions vocales",
   "6cb5f2443c1202cc": "Aucun générateur de texte pour l’instant",
-  "797a847b60405422": "Ajoutez une API de modèle pour rédiger les titres des fils, les messages de commit et d’autres textes courts sans démarrer d’agent de code.",
+  "622f3cd0d853de73": "Ajoutez un fournisseur d’API de modèles ici, puis assignez ses modèles dans Paramètres → Fils.",
   "6cd8b646b9e46f4f": "Désactivé · ",
   "9f06f839d33cb550": ["Plus d’actions pour ", ["name"]],
-  "0faf99576edf98ea": "Ajouter un générateur de texte",
-  "cb48e98d00817f82": "Rédige les titres des fils, les messages de commit et d’autres textes courts sans démarrer d’agent de code. Votre clé d’API est stockée dans cet environnement.",
-  "cb36fd455e309749": "Service",
-  "88f5cba93a760f4f": "Clé d’API (facultative)",
-  "ffbf921b3789f430": "ex. Mon modèle local",
-  "bae6d4da2ef6cb25": [
+  "bde9e40c80e13334": [["name"], " enregistré"],
+  "45083be9b5ac873c": [["name"], " connecté"],
+  "6428aabd293bdf90": [
     [
       "count",
       "plural",
       {
-        "one": [
-          ["name"],
-          " est connecté et propose ",
-          ["count"],
-          " modèle. Basculez l’un de ces usages vers lui, ou gardez ce qu’ils utilisent actuellement."
-        ],
-        "other": [
-          ["name"],
-          " est connecté et propose ",
-          ["count"],
-          " modèles. Basculez l’un de ces usages vers lui, ou gardez ce qu’ils utilisent actuellement."
-        ]
+        "one": [["count"], " modèle disponible. Choisissez vos modèles dans Paramètres → Fils."],
+        "other": [["count"], " modèles disponibles. Choisissez vos modèles dans Paramètres → Fils."]
       }
     ]
   ],
-  "62ed9af1f3e53073": "Enregistrer et continuer",
+  "0faf99576edf98ea": "Ajouter un générateur de texte",
+  "3b03a2aec5accbc8": "Connectez un fournisseur d’API de modèles direct. Votre clé API est stockée sur cet environnement et ses modèles sont disponibles dans Paramètres → Fils.",
+  "cb36fd455e309749": "Service",
+  "88f5cba93a760f4f": "Clé d’API (facultative)",
+  "ffbf921b3789f430": "ex. Mon modèle local",
   "9ad488fdfbc6d6b0": ["Impossible de charger les modèles ", ["name"]],
   "58515932773d9d0e": ["Modèles ", ["name"]],
   "b396d0685d40620a": "Impossible de charger la liste des modèles.",
   "760ab7c557e51486": "Chargement de la liste des modèles.",
-  "a7b6785a711810c2": [
+  "6f3b0e6906d6cb60": [
     [
       "count",
       "plural",
       {
-        "one": [
-          ["count"],
-          " modèle disponible. Choisissez-le dans un sélecteur de modèle de génération de texte."
-        ],
-        "other": [
-          ["count"],
-          " modèles disponibles. Choisissez-en un dans un sélecteur de modèle de génération de texte."
-        ]
+        "one": [["count"], " modèle disponible. Choisissez vos modèles dans Paramètres → Fils."],
+        "other": [["count"], " modèles disponibles. Choisissez vos modèles dans Paramètres → Fils."]
       }
     ]
   ],
@@ -21078,14 +21068,6 @@
   "c732b08a5fa8c3d7": "URL de base",
   "3953d1cccd71ab7e": "Nom (facultatif)",
   "ab87d14b862648c5": "Ce générateur de texte n’existe plus.",
-  "9d9bb2b3999c408b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " a répondu. Ça fonctionne."
-  ],
-  "74718b8533319acb": "Suit le modèle de génération de texte",
   "726e44c1a56e4a44": "Arrière-plan",
   "89d6e86f80c8fc6b": "Arrière-plan de la barre d’outils",
   "27fa2e889df0f1ce": "Texte de la barre d’outils",
@@ -21535,7 +21517,6 @@
   "7fe127faedc0decb": "Utilisé par tous ceux qui dictent dans cet environnement.",
   "f7f02a74c7e47854": "dictionnaire du projet",
   "d2ab60edcbe5bf62": "dictionnaire partagé",
-  "a723a1d6aaf921e4": "Modèle de nettoyage non enregistré",
   "cd9b1c1e88f7f0e7": "Modèle de nettoyage",
   "d3b8e536205dde84": "Modèle pour le nettoyage des transcriptions, par exemple un modèle moins cher ou plus rapide. Désactivé, le modèle de génération de texte configuré pour cet environnement est utilisé.",
   "cb68cc443bde7c35": "Utiliser un modèle de nettoyage distinct",
@@ -21901,7 +21882,7 @@
   "299583213d216715": "redimensionner réduire 2000px original pleine résolution photo capture envoi éditeur",
   "f4746c09bca05263": "file d’attente réorienter tour en cours envoyer comportement par défaut zone de saisie",
   "638e14382e89a758": "sous-agent discussion annexe fil associé clic panneau droit panneau latéral vue principale commande ctrl clic du milieu",
-  "9803cc574d3080c5": "Modèle de traduction en langage simple",
+  "326e0a95e2724073": "Traduction en langage simple",
   "4ee1a0f82c674a7b": "traduire langage simple réponse assistant modèle fournisseur",
   "dc537c6650e2c7b3": "installé cli versions plus récentes disponibles codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "reprendre en cours actif interrompu travail redémarrer redémarrage machine plantage mise à jour bureau automatiquement",
@@ -21919,7 +21900,8 @@
   "0c4d2d7a98d21e38": "demander avant fil second clic action en ligne",
   "897996e9c77ad677": "demander avant fil historique de discussion",
   "d5a157cc8a5c372f": "confirmation app de bureau quitter direct maintenir double clic appuyer deux fois",
-  "2446344cc0192553": "titres de fils générés gestion de versions contenu fournisseur par défaut",
+  "dc24388b733e1599": "Titres de fils et modèle par défaut",
+  "23215f585b2144f3": "génération de texte modèle titres fils défaut fournisseur",
   "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme",
   "d503b7b5c884e329": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
