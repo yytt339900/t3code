@@ -1752,10 +1752,29 @@ describe("UsageService", () => {
             thoughtsTokens: 20,
             totalTokens: total,
           })}\n`;
+        const deepseek = (id: string, model: string, timestamp: string) =>
+          `${JSON.stringify({
+            schemaVersion: 1,
+            id,
+            timestamp,
+            sessionId: "session",
+            model,
+            authType: "openai",
+            inputTokens: 100,
+            outputTokens: 10,
+            cachedTokens: 0,
+            thoughtsTokens: 0,
+            totalTokens: 110,
+          })}\n`;
         // Output includes thoughts by sign-in type, unless the total says otherwise.
         await NodeFSP.writeFile(
           NodePath.join(qwen, "token-usage-2026-08.jsonl"),
-          line("a", "openai", 50, 150) + line("b", "gemini", 30, 150) + line("c", "gemini", 5, 0),
+          line("a", "openai", 50, 150) +
+            line("b", "gemini", 30, 150) +
+            line("c", "gemini", 5, 0) +
+            // Friday 10:00 Beijing (peak) and 20:00 Beijing (off-peak), merged into one model.
+            deepseek("d", "deepseek-v4.1-flash", "2026-07-31T02:00:00Z") +
+            deepseek("e", "deepseek-v4.1-flash-1214", "2026-07-31T12:00:00Z"),
         );
       });
       const instance = (config: Record<string, string>) => ({
@@ -1807,6 +1826,11 @@ describe("UsageService", () => {
         assert.isAbove(glm53?.costUsd ?? 0, 0);
         assert.strictEqual(glm54?.costSource, "modelPriced");
         assert.strictEqual(glm54?.costUsd, glm53?.costUsd);
+        const deepseek = summary.buckets.find(
+          ({ provider, model }) => provider === "qwen" && model === "deepseek-v4.1-flash",
+        );
+        assert.strictEqual(deepseek?.costSource, "modelPriced");
+        assert.closeTo(deepseek?.costUsd ?? NaN, 6.3e-5, 1e-12);
         assert.deepStrictEqual(
           summary.buckets
             .filter(({ model }) => model !== "GLM-5.3" && model !== "GLM-5.4")
@@ -1816,8 +1840,20 @@ describe("UsageService", () => {
               totals,
               costSource,
             }))
-            .sort((a, b) => a.provider.localeCompare(b.provider)),
+            .sort((a, b) => a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model)),
           [
+            {
+              provider: "qwen",
+              model: "deepseek-v4.1-flash",
+              totals: {
+                uncachedInputTokens: 200,
+                cachedInputTokens: 0,
+                cacheCreationTokens: 0,
+                outputTokens: 20,
+                reasoningTokens: 0,
+              },
+              costSource: "modelPriced",
+            },
             {
               provider: "qwen",
               model: "qwen4-max",
@@ -2454,7 +2490,7 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v20.json");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))

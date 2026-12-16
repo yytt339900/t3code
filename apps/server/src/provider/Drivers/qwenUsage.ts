@@ -39,9 +39,16 @@ const OUTPUT_INCLUDES_THOUGHTS = new Set([
   "qwen-subscription",
 ]);
 
+// Qwen Cloud names DeepSeek Flash snapshots with date/economy suffixes.
+const QWEN_DEEPSEEK_FLASH = "deepseek-v4.1-flash";
+export const qwenCanonicalModel = (model: string): string =>
+  /^deepseek-v4[.-]1-flash(?:-|$)/i.test(model.trim()) ? QWEN_DEEPSEEK_FLASH : model;
+
 /** DashScope's list price stands in for what a Token Plan covers. */
-const qwenRateModel = (model: string): string =>
-  /^qwen/i.test(model) ? `dashscope/${model.toLowerCase()}` : model;
+const qwenRateModel = (model: string): string => {
+  const canonical = qwenCanonicalModel(model);
+  return /^qwen/i.test(canonical) ? `dashscope/${canonical.toLowerCase()}` : canonical;
+};
 
 function parseRecord(parsed: unknown): readonly UsageRecord[] {
   const decoded = decodeEntry(parsed);
@@ -70,13 +77,14 @@ function parseRecord(parsed: unknown): readonly UsageRecord[] {
     reasoningTokens: Math.min(outputTokens, thoughts),
   };
   if (totalTokens(totals) === 0) return [];
-  const rateModel = qwenRateModel(entry.model);
+  const model = qwenCanonicalModel(entry.model);
+  const rateModel = qwenRateModel(model);
   return [
     {
       provider: "qwen",
       timestampMs,
-      model: entry.model,
-      ...(rateModel === entry.model ? {} : { rateModel }),
+      model,
+      ...(rateModel === model ? {} : { rateModel }),
       sessionId: entry.sessionId,
       totals,
       reportedCostUsd: null,

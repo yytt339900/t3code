@@ -7,6 +7,8 @@ import type {
 
 import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usage";
 
+import { qwenCanonicalModel } from "../provider/Drivers/qwenUsage.ts";
+
 export interface TokenRates {
   readonly inputCostPerToken: number;
   readonly outputCostPerToken: number;
@@ -60,21 +62,50 @@ export function createOverrideRateTable(
   );
 }
 
-// Use DeepSeek's official off-peak API rates to estimate usage covered by Qwen's Token Plan.
-// https://api-docs.deepseek.com/quick_start/pricing/
-const QWEN_DEEPSEEK_RATES = createOverrideRateTable({
+// DeepSeek's official peak (standard) and off-peak rates estimate usage covered by Qwen's Token Plan.
+// Peak hours are weekdays 09:00-12:00 and 14:00-18:00 China Standard Time (UTC+8, no DST);
+// all other hours and weekends use off-peak rates. https://api-docs.deepseek.com/quick_start/pricing/
+const QWEN_DEEPSEEK_PEAK_RATES = createOverrideRateTable({
+  "deepseek-v4.1-flash": {
+    inputCostPerMillionTokens: 0.3,
+    outputCostPerMillionTokens: 1.2,
+    cacheReadCostPerMillionTokens: 0.006,
+  },
+});
+const QWEN_DEEPSEEK_OFF_PEAK_RATES = createOverrideRateTable({
   "deepseek-v4.1-flash": {
     inputCostPerMillionTokens: 0.15,
     outputCostPerMillionTokens: 0.6,
     cacheReadCostPerMillionTokens: 0.003,
   },
 });
+const CHINA_STANDARD_TIME_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function isQwenDeepSeekPeak(timestampMs: number | undefined): boolean {
+  if (timestampMs === undefined || !Number.isFinite(timestampMs)) return true;
+  const beijingMs = timestampMs + CHINA_STANDARD_TIME_OFFSET_MS;
+  const day = Math.floor(beijingMs / DAY_MS);
+  const weekday = (((day + 4) % 7) + 7) % 7;
+  if (weekday === 0 || weekday === 6) return false;
+  const minuteOfDay = Math.floor((beijingMs - day * DAY_MS) / 60_000);
+  return (
+    (minuteOfDay >= 9 * 60 && minuteOfDay < 12 * 60) ||
+    (minuteOfDay >= 14 * 60 && minuteOfDay < 18 * 60)
+  );
+}
 
 export function lookupBuiltInRate(
   provider: UsageRecord["provider"],
   model: string,
+  timestampMs?: number,
 ): ModelRate | undefined {
-  return provider === "qwen" ? QWEN_DEEPSEEK_RATES.get(normalizeRateKey(model)) : undefined;
+  if (provider !== "qwen") return undefined;
+  const key = normalizeRateKey(qwenCanonicalModel(model));
+  if (key !== "deepseek-v4.1-flash") return undefined;
+  return (
+    isQwenDeepSeekPeak(timestampMs) ? QWEN_DEEPSEEK_PEAK_RATES : QWEN_DEEPSEEK_OFF_PEAK_RATES
+  ).get(key);
 }
 
 type LiteLlmEntry = Readonly<Record<string, unknown>>;
@@ -358,10 +389,10 @@ export type PricedRecord = Pick<
   | "speed"
   | "modelCalls"
   | "reportedCostUsd"
->;
+> & { readonly timestampMs?: number };
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
-  const builtIn = lookupBuiltInRate(record.provider, record.model);
+  const builtIn = lookupBuiltInRate(record.provider, record.model, record.timestampMs);
   if (builtIn !== undefined) return builtIn;
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
   return rate ?? lookupRate(table, record.model);

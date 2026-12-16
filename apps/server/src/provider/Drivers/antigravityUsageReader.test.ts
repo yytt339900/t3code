@@ -167,7 +167,7 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("prices Antigravity effort and routing variants at their base model", () =>
+  it.effect("merges Antigravity effort and routing variants into their base model", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const dir = yield* tempDir;
@@ -213,32 +213,66 @@ describe("readAntigravityUsage", () => {
               ]),
             ),
           ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            6,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-4-hydrogen-tiered-high"),
+                ...protoBytes(4, [...protoNumber(2, 30), ...protoText(11, "response-th")]),
+              ]),
+            ),
+          ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            7,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-4-hydrogen-tiered-xhigh"),
+                ...protoBytes(4, [...protoNumber(2, 40), ...protoText(11, "response-tx")]),
+              ]),
+            ),
+          ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            8,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(21, "Gemini 4 Hydrogen (Tiered High)"),
+                ...protoBytes(4, [...protoNumber(2, 50), ...protoText(11, "response-label")]),
+              ]),
+            ),
+          ]);
         }),
       );
       const result = yield* readAntigravityUsage(dir, 0);
       assert.deepStrictEqual(result.errors, []);
       assert.deepStrictEqual(
-        records(result).map((record) => [record.model, record.rateModel]),
+        records(result).map((record) => record.model),
         [
-          ["gemini-3.7-flash-control", "gemini-3.7-flash"],
-          ["gemini-3.8-flash-medium", "gemini-3.8-flash"],
-          ["gemini-3.5-flash-high", "gemini-3.5-flash"],
-          ["gemini-3.8-flash-high", "gemini-3.8-flash"],
-          ["gemini-4-neon-h", "gemini-4-neon"],
+          "gemini-3.7-flash",
+          "gemini-3.8-flash",
+          "gemini-3.5-flash",
+          "gemini-3.8-flash",
+          "gemini-4-neon",
+          "gemini-4-hydrogen",
+          "gemini-4-hydrogen",
+          "gemini-4-hydrogen",
         ],
       );
+      assert.isTrue(records(result).every((record) => record.rateModel === undefined));
       const table = parseRateTable({
         "gemini-3.7-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
         "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
+        "gemini-4-hydrogen": { input_cost_per_token: 1.5e-6, output_cost_per_token: 7.5e-6 },
       });
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(5).fill("modelPriced"),
+        Array(8).fill("modelPriced"),
       );
-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6].entries()) {
+      for (const [index, expected] of [
+        7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6, 45e-6, 60e-6, 75e-6,
+      ].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
     }).pipe(Effect.provide(NodeServices.layer)),

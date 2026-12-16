@@ -55,21 +55,49 @@ describe("usage pricing", () => {
     expect(cacheSavingsUsd(table, record("example-model"), overrides)).toBe(1.5);
   });
 
-  it("uses DeepSeek's off-peak estimate for Qwen Flash when public rates are missing or differ", () => {
+  it("prices Qwen DeepSeek Flash at DeepSeek's peak or off-peak rate by Beijing time", () => {
     const model = "deepseek-v4.1-flash";
     const flash = record(model, null, "standard", "qwen");
-    const qwenRecord = { ...flash, totals: { ...flash.totals, cacheCreationTokens: 0 } };
+    const qwenRecord = {
+      ...flash,
+      timestampMs: Date.parse("2026-08-03T12:00:00Z"), // Monday 20:00 Beijing, off-peak
+      totals: { ...flash.totals, cacheCreationTokens: 0 },
+    };
+    const peakRecord = { ...qwenRecord, timestampMs: Date.parse("2026-08-03T02:00:00Z") };
     const publicRates = parseRateTable({ [model]: rate(1e-6) });
 
     for (const table of [parseRateTable({}), publicRates]) {
-      const priced = priceUsage(table, qwenRecord);
-      expect(priced.costSource).toBe("modelPriced");
-      expect(priced.costUsd).toBeCloseTo(0.753);
-      expect(priced.categoryCostUsd?.input).toBeCloseTo(0.15);
-      expect(priced.categoryCostUsd?.cacheRead).toBeCloseTo(0.003, 6);
-      expect(priced.categoryCostUsd?.output).toBeCloseTo(0.6);
+      const offPeak = priceUsage(table, qwenRecord);
+      expect(offPeak.costSource).toBe("modelPriced");
+      expect(offPeak.costUsd).toBeCloseTo(0.753);
+      expect(offPeak.categoryCostUsd?.input).toBeCloseTo(0.15);
+      expect(offPeak.categoryCostUsd?.cacheRead).toBeCloseTo(0.003, 6);
+      expect(offPeak.categoryCostUsd?.output).toBeCloseTo(0.6);
       expect(cacheSavingsUsd(table, qwenRecord)).toBeCloseTo(0.147, 6);
+
+      const peak = priceUsage(table, peakRecord);
+      expect(peak.costSource).toBe("modelPriced");
+      expect(peak.costUsd).toBeCloseTo(1.506);
+      expect(peak.categoryCostUsd?.input).toBeCloseTo(0.3);
+      expect(peak.categoryCostUsd?.cacheRead).toBeCloseTo(0.006, 6);
+      expect(peak.categoryCostUsd?.output).toBeCloseTo(1.2);
+      expect(cacheSavingsUsd(table, peakRecord)).toBeCloseTo(0.294, 6);
     }
+
+    const costAt = (iso: string) =>
+      priceUsage(parseRateTable({}), { ...qwenRecord, timestampMs: Date.parse(iso) }).costUsd;
+    // Beijing peak is weekdays 09:00-12:00 and 14:00-18:00 (UTC+8, no DST).
+    expect(costAt("2026-08-03T00:59:00Z")).toBeCloseTo(0.753);
+    expect(costAt("2026-08-03T01:00:00Z")).toBeCloseTo(1.506);
+    expect(costAt("2026-08-03T03:59:00Z")).toBeCloseTo(1.506);
+    expect(costAt("2026-08-03T04:00:00Z")).toBeCloseTo(0.753);
+    expect(costAt("2026-08-03T06:00:00Z")).toBeCloseTo(1.506);
+    expect(costAt("2026-08-03T09:59:00Z")).toBeCloseTo(1.506);
+    expect(costAt("2026-08-03T10:00:00Z")).toBeCloseTo(0.753);
+    expect(costAt("2026-08-01T02:00:00Z")).toBeCloseTo(0.753); // Saturday 10:00 Beijing
+    expect(
+      priceUsage(parseRateTable({}), { ...qwenRecord, model: "deepseek-v4.1-flash-1214" }).costUsd,
+    ).toBeCloseTo(0.753);
 
     expect(priceUsage(publicRates, { ...qwenRecord, provider: "opencode" }).costUsd).toBeCloseTo(7);
     const overrides = createOverrideRateTable({

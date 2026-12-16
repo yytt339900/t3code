@@ -161,34 +161,51 @@ const MODEL_IDS: Record<number, string> = {
   1681: "gemini-pro-orchestrator-argon",
 };
 
-// Effort and routing variants share the base model's price. `-h` is
-// Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
-export const antigravityRateModel = (model: string) => {
-  const base =
-    model.startsWith("gemini-") && model.endsWith("-h")
-      ? model.slice(0, -2)
-      : model.replace(
-          /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
-          "",
-        );
-  return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
-    ? "gemini-3.5-flash"
-    : model === "gemini-3.7-flash-safety-le"
-      ? "gemini-3.7-flash"
-      : model === "gemini-pro-orchestrator-neon"
-        ? "gemini-4-neon"
-        : model === "gemini-pro-orchestrator-argon" || model === "gemini-pro-orchestrator-g1-pro"
-          ? "gemini-4-argon"
-          : model === "gemini-pro-orchestrator"
-            ? "gemini-4-carbon"
-            : base === "gemini-3-flash"
-              ? "gemini-3-flash-preview"
-              : base;
+// Antigravity reports effort and routing variants as separate served model names.
+// Collapse suffix chains like `-tiered-high` to the base model shared by display and pricing.
+// `-h` is Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
+const EFFORT_SUFFIX = /-(?:extra-low|low|medium|high|xhigh|max|tiered)$/;
+const ROUTING_SUFFIX = /-(?:control|thinking|agent|orchestrator|trial|n|r)$/;
+
+function stripEffortSuffix(value: string): string {
+  let current = value;
+  while (true) {
+    const next =
+      current.startsWith("gemini-") && current.endsWith("-h")
+        ? current.slice(0, -2)
+        : current.replace(EFFORT_SUFFIX, "");
+    if (next === current) return current;
+    current = next;
+  }
+}
+
+function stripRepeatedSuffix(pattern: RegExp, value: string): string {
+  let current = value;
+  while (true) {
+    const next = current.replace(pattern, "");
+    if (next === current) return current;
+    current = next;
+  }
+}
+
+export const antigravityCanonicalModel = (model: string) => {
+  const withoutEffort = stripEffortSuffix(model);
+  if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(withoutEffort)) return "gemini-3.5-flash";
+  if (withoutEffort === "gemini-3.7-flash-safety-le") return "gemini-3.7-flash";
+  if (withoutEffort === "gemini-pro-orchestrator-neon") return "gemini-4-neon";
+  if (
+    withoutEffort === "gemini-pro-orchestrator-argon" ||
+    withoutEffort === "gemini-pro-orchestrator-g1-pro"
+  )
+    return "gemini-4-argon";
+  if (withoutEffort === "gemini-pro-orchestrator") return "gemini-4-carbon";
+  const base = stripRepeatedSuffix(ROUTING_SUFFIX, withoutEffort);
+  return base === "gemini-3-flash" ? "gemini-3-flash-preview" : base;
 };
 
-function withRateModel(record: UsageRecord): UsageRecord {
-  const rateModel = antigravityRateModel(record.model);
-  return rateModel === record.model ? record : { ...record, rateModel };
+function withCanonicalModel(record: UsageRecord): UsageRecord {
+  const model = antigravityCanonicalModel(record.model);
+  return model === record.model ? record : { ...record, model };
 }
 
 function modelName(name: string): string {
@@ -221,7 +238,7 @@ function rememberModel(models: Map<number, string | null>, id: number, model: st
     previous !== model &&
     (previous === null ||
       model === null ||
-      antigravityRateModel(previous) !== antigravityRateModel(model))
+      antigravityCanonicalModel(previous) !== antigravityCanonicalModel(model))
   )
     models.set(id, null);
 }
@@ -825,7 +842,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
   }
   for (const [index, group] of groups.entries()) {
     if (group.parent === index) {
-      files[group.fileIndex]!.records.push(withRateModel(group.record));
+      files[group.fileIndex]!.records.push(withCanonicalModel(group.record));
     }
   }
   return files as readonly AntigravityUsageFile[];
