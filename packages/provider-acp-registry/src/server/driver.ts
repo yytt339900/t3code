@@ -932,6 +932,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
+      beforeDiscovery: Effect.Effect<void>,
     ) {
       const modelsFromSelectRef = yield* Ref.make(false);
       const provider = yield* checkAcpRegistryProviderStatus(
@@ -941,7 +942,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
-              modelsToDiscover(provider).pipe(
+              beforeDiscovery.pipe(
+                Effect.andThen(modelsToDiscover(provider)),
                 Effect.tap((modelIds) =>
                   modelIds.length === 0
                     ? Effect.void
@@ -1084,6 +1086,29 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           );
         }
       });
+      // Clear prior-runtime state at most once before model discovery records new options.
+      const pendingRuntimeChange = yield* Ref.make(runtimeChanged);
+      const clearPendingRuntimeChange = Ref.getAndSet(pendingRuntimeChange, false).pipe(
+        Effect.flatMap((changed) =>
+          changed
+            ? liveSnapshotSemaphore.withPermit(
+                Effect.gen(function* () {
+                  const current = yield* Ref.get(enrichmentCache);
+                  if (current.generation !== cacheState.generation) return;
+                  const cleared = Option.isSome(runtimeCoordinator)
+                    ? yield* runtimeCoordinator.value.clearLiveConfigurationIfRevision(
+                        instanceId,
+                        probeStartLiveRevision,
+                      )
+                    : true;
+                  if (cleared) {
+                    yield* clearLiveState;
+                  }
+                }),
+              )
+            : Effect.void,
+        ),
+      );
       const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
         (provider, fromSelect) =>
           remember(provider).pipe(
@@ -1094,10 +1119,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 fresh: true,
                 probeStartLiveRevision,
                 modelsFromModelSelect: fromSelect,
-                runtimeChanged,
+                runtimeChanged: false,
               }),
             ),
           ),
+        clearPendingRuntimeChange,
       );
       yield* remember(enriched);
       return {
@@ -1106,7 +1132,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         fresh: true,
         probeStartLiveRevision,
         modelsFromModelSelect,
-        runtimeChanged,
+        runtimeChanged: yield* Ref.getAndSet(pendingRuntimeChange, false),
       };
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);

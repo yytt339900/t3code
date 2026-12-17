@@ -983,6 +983,53 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
+  it.effect("keeps discovered reasoning levels when a registry agent upgrades", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acpRegistry_upgrade_discovery");
+      yield* (yield* TestProviderHost.TestProviderHostSettings).set(DEFAULT_SERVER_SETTINGS);
+      const agent = yield* makePerModelEffortAgent({
+        default: ["medium", "high"],
+        other: ["low", "xhigh"],
+      });
+      let inspection: AcpRegistrySupport.AcpRegistryInspection = {
+        status: "ready",
+        agentId: "test-agent",
+        version: "1.0.0",
+        distribution: "npx",
+        launchIdentity: "v1",
+      };
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId,
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({ agentId: "test-agent" }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection(inspection),
+          inspect: () => Effect.sync(() => inspection),
+          refreshIndex: () =>
+            Effect.sync(() => {
+              if (inspection.status === "ready" && inspection.version === "1.0.0") {
+                inspection = {
+                  ...inspection,
+                  version: "2.0.0",
+                  launchIdentity: "v2",
+                };
+                return true;
+              }
+              return false;
+            }),
+          resolve: () => Effect.succeed({ distribution: "npx" as const, spawn: agent.spawn }),
+        }),
+      );
+
+      yield* refreshUntilEffortLevels(instance, "default:medium+high,other:low+xhigh");
+      expect((yield* instance.snapshot.getSnapshot).version).toBe("2.0.0");
+      expect(yield* agent.modelSwitches).toEqual(["other", "default"]);
+    }),
+  );
+
   it.effect(
     "refreshes stale registry indexes in the background for installed and uninstalled agents",
     () =>
