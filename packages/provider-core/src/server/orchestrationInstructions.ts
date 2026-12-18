@@ -9,17 +9,23 @@ const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
-  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
+  {
+    themeRouting = false,
+    pooledSubagents = false,
+  }: { readonly themeRouting?: boolean; readonly pooledSubagents?: boolean | undefined } = {},
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
 Ordinary coding tasks need no T3 tools.
 
 - ${
-    nativeSubagents
-      ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. Background agent: \`delegate_task\`, never a background \`Agent\`.`
-      : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
+    nativeSubagents && pooledSubagents
+      ? `Subagents: the account pool is active. Use \`delegate_task\` for each independent child, even with your own model. Give it a self-contained task. Only use a native child if the user explicitly asks for one or the task requires native context inheritance. Always use \`delegate_task\` for background work by a child or a separate checkout (\`isolation:"worktree"\`).`
+      : nativeSubagents
+        ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. Background agent: \`delegate_task\`, never a background \`Agent\`.`
+        : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
+- For local \`delegate_task\`, omit \`target.providerInstanceId\` unless the user names an account. Omit \`target\` to inherit your model. For another model set \`target.model\` and, for another provider, \`target.driverKind\`.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
@@ -38,10 +44,12 @@ ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once 
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
-export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
+export const t3OrchestrationInstructions = (pooledSubagents = false) => `
 
-${t3CodeOrchestrationSections().join("\n\n")}
+${t3CodeOrchestrationSections(true, { pooledSubagents }).join("\n\n")}
 `;
+
+export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3OrchestrationInstructions();
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
@@ -90,6 +98,7 @@ export interface T3AcpInstructionState {
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  readonly pooledSubagents?: boolean | undefined;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -105,6 +114,7 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
+    input.previousState.pooledSubagents === input.state.pooledSubagents &&
     input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
@@ -117,7 +127,7 @@ export function t3AcpPromptWithInstructions(input: {
       ? [
           ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          t3OrchestrationInstructions(input.state.pooledSubagents).trim(),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -128,8 +138,12 @@ export function t3AcpPromptWithInstructions(input: {
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  pooledSubagents = false,
+) =>
+  t3OrchestrationInstructions(pooledSubagents) +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
   (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
@@ -143,6 +157,7 @@ export function t3OrchestrationPrompt(input: {
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  readonly pooledSubagents?: boolean | undefined;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
@@ -161,7 +176,13 @@ export function t3OrchestrationPrompt(input: {
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [
+          orchestrationInstructions(
+            input.hasDeviceTools,
+            input.hasBrowserTools,
+            input.pooledSubagents,
+          ),
+        ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -173,6 +194,9 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  pooledSubagents = false,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasT3Mcp
+    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, pooledSubagents)
+    : undefined;
 }

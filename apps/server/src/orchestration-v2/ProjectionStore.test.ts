@@ -9321,6 +9321,68 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .map((row) => row.detail)
           .join("\n");
         assert.match(plan, /orchestration_v2_projection_runs_running_instance_idx/);
+
+        const previous = (yield* store.getThreadProjection(done.threadId)).runs[0]!;
+        const switchedAt = DateTime.add(now, { minutes: 1 });
+        const other = ProviderInstanceId.make("quota-switch-target");
+        const nextId = RunId.make("run:quota-switch-target");
+        yield* store.apply({
+          id: EventId.make("event:quota-switch-target"),
+          type: "run.created",
+          threadId: done.threadId,
+          runId: nextId,
+          driver,
+          providerInstanceId: other,
+          occurredAt: switchedAt,
+          payload: {
+            ...previous,
+            id: nextId,
+            ordinal: 2,
+            providerInstanceId: other,
+            modelSelection: { ...modelSelection, instanceId: other },
+            requestedAt: switchedAt,
+            startedAt: switchedAt,
+            completedAt: switchedAt,
+          },
+        });
+        assert.isTrue(yield* store.hasRecentAccountSwitch(done.threadId, DateTime.formatIso(now)));
+        assert.isFalse(
+          yield* store.hasRecentAccountSwitch(done.threadId, DateTime.formatIso(switchedAt)),
+        );
+        // Active native work stays on the account even after the root turn finishes.
+        const childId = NodeId.make("node:quota-switch-native");
+        yield* store.apply({
+          id: EventId.make("event:quota-switch-native"),
+          type: "subagent.updated",
+          threadId: done.threadId,
+          runId: nextId,
+          nodeId: childId,
+          driver,
+          providerInstanceId: other,
+          occurredAt: switchedAt,
+          payload: {
+            id: childId,
+            threadId: done.threadId,
+            runId: nextId,
+            parentNodeId: previous.rootNodeId!,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId: other,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Check child",
+            title: "Child",
+            model: null,
+            status: "running",
+            result: null,
+            startedAt: switchedAt,
+            completedAt: null,
+            updatedAt: switchedAt,
+          },
+        });
+        assert.equal((yield* store.getAccountPoolLoad()).get(other), 1);
         // A settled thread cannot start new work either.
         yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')

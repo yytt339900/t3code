@@ -252,7 +252,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { selectPooledTurnInstance } from "./AccountPool.ts";
+import { BALANCED_SWITCH_PROTECTION_MS, pooledTurnDecision } from "./AccountPool.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -542,6 +542,7 @@ export interface OrchestratorV2Shape {
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, OrchestratorProjectionError>;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, OrchestratorV2Error>;
+  readonly getAccountPoolLoad: () => Effect.Effect<ReadonlyMap<ProviderInstanceId, number>>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, OrchestratorV2Error>;
   readonly getMessagesById: (
     threadId: ThreadId,
@@ -1928,8 +1929,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
+  const getAccountPoolLoad = Effect.fn("Orchestrator.getAccountPoolLoad")(function* () {
+    return yield* projectionStore
+      .getAccountPoolLoad()
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Account pool load unavailable", cause).pipe(
+            Effect.as(new Map<ProviderInstanceId, number>()),
+          ),
+        ),
+      );
+  });
   const routePooledTurn = Effect.fn("Orchestrator.routePooledTurn")(function* (
-    projectId: ProjectId,
+    thread: OrchestrationV2AppThread,
     selection: ModelSelection,
   ) {
     if (Option.isNone(providerRegistry)) return selection;
@@ -1945,19 +1957,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return selection;
     }
-    const instanceId = selectPooledTurnInstance({
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const input = {
       providers: providers.filter(
-        (provider) => !instanceDisabledForProject(settings, projectId, provider.instanceId),
+        (provider) => !instanceDisabledForProject(settings, thread.projectId, provider.instanceId),
       ),
       requestedInstanceId: selection.instanceId,
       model: selection.model,
       strategy: settings.accountPoolStrategy,
-      nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+      nowMs,
+      ...(settings.accountPoolStrategy === "balanced"
+        ? { inFlightByInstance: yield* getAccountPoolLoad() }
+        : {}),
+    };
+    const decision = pooledTurnDecision(input);
+    const { instanceId, reason } = decision;
+    yield* Effect.annotateCurrentSpan({
+      "accountPool.threadId": thread.id,
+      "accountPool.instance": selection.instanceId,
+      "accountPool.decision": reason,
     });
-    if (instanceId === selection.instanceId) {
+    if (instanceId === selection.instanceId) return selection;
+    if (
+      reason === "rebalance" &&
+      (yield* projectionStore
+        .hasRecentAccountSwitch(
+          thread.id,
+          DateTime.formatIso(DateTime.makeUnsafe(nowMs - BALANCED_SWITCH_PROTECTION_MS)),
+        )
+        .pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      yield* Effect.annotateCurrentSpan("accountPool.decision", "recent-switch");
       return selection;
     }
     yield* Effect.logInfo("orchestration-v2.account-pool.turn-routed", {
+      threadId: thread.id,
+      reason,
+      ...(reason === "rebalance" || reason === "low-quota"
+        ? { remaining: decision.remaining, targetRemaining: decision.targetRemaining }
+        : {}),
       fromInstanceId: selection.instanceId,
       toInstanceId: instanceId,
       driver: requested.driver,
@@ -2927,10 +2965,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const modelSelection =
         queuedMessage === undefined ||
+        (storedQueuedRun.ordinal === 1 && isDelegatedAppThread(projection.thread)) ||
         isNativeMaintenanceCommand(queuedMessage) ||
         isBufferedProviderNotification(queuedMessage)
           ? queuedSelection
-          : yield* routePooledTurn(projection.thread.projectId, queuedSelection);
+          : yield* routePooledTurn(projection.thread, queuedSelection);
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -9056,10 +9095,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       startsOrQueuesRun &&
       !shouldQueue &&
       command.usageLimitContinuationOfRunId === undefined &&
+      // The first delegated turn already reserved its account at dispatch.
+      !(projection.runs.length === 0 && isDelegatedAppThread(projection.thread)) &&
       !isNativeMaintenanceCommand(command) &&
       !isBufferedProviderNotification(incomingMessage)
     ) {
-      modelSelection = yield* routePooledTurn(projection.thread.projectId, modelSelection);
+      modelSelection = yield* routePooledTurn(projection.thread, modelSelection);
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
@@ -19895,6 +19936,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getMessageCount(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
+    getAccountPoolLoad,
     getRunCount: Effect.fn("OrchestratorV2.getRunCount")(function (threadId) {
       return projectionStore
         .getRunCount(threadId)

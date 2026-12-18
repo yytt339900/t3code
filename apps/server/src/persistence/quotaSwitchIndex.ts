@@ -14,4 +14,9 @@ export const ensureQuotaSwitchIndex = Effect.gen(function* () {
     )
     WHERE status = 'running'
   `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS orchestration_v2_native_subagents_active_instance_idx
+    ON orchestration_v2_projection_subagents(provider_instance_id)
+    WHERE origin = 'provider_native' AND status IN ('pending', 'running', 'waiting')
+  `;
 });

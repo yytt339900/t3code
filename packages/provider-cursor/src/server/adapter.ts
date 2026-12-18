@@ -1142,6 +1142,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         const told = yield* Ref.make<{
           readonly agent: string;
           readonly orchestration: boolean;
+          readonly pooledSubagents?: boolean | undefined;
           readonly device: boolean;
           readonly browser: boolean;
           readonly backgroundWait: boolean;
@@ -2980,6 +2981,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           hasBrowserTools: boolean,
           delivered: {
             readonly orchestration: boolean;
+            readonly pooledSubagents?: boolean | undefined;
             readonly device: boolean;
             readonly browser: boolean;
             readonly backgroundWait: boolean;
@@ -3004,7 +3006,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             hasT3Mcp: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
-            orchestrationDelivered: delivered.orchestration,
+            pooledSubagents: turnInput.runtimePolicy.pooledSubagents,
+            orchestrationDelivered:
+              delivered.orchestration &&
+              delivered.pooledSubagents === turnInput.runtimePolicy.pooledSubagents,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
@@ -3257,6 +3262,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             if (resume === undefined) {
               yield* Ref.set(told, {
                 agent: agent.nativeThreadId,
+                pooledSubagents: turnInput.runtimePolicy.pooledSubagents,
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
                 device: !compacted && hasDeviceTools,
                 browser: !compacted && hasBrowserTools,

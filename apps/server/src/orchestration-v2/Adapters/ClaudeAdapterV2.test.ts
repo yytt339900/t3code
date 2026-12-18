@@ -23,7 +23,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   type ChatAttachment,
@@ -915,6 +915,41 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(encodeJsonString(logged), "secret-claude-token");
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
+  });
+
+  it("routes background Agent calls through T3 only when the account pool and MCP are available", async () => {
+    const options = (pooledSubagents: boolean, mcp: boolean) =>
+      ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: { instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID, model: "test" },
+        nativeThreadId: "test",
+        resume: false,
+        cwd: "/workspace",
+        pooledSubagents,
+        ...(mcp
+          ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          : {}),
+      });
+    expect(options(false, true).hooks?.PreToolUse).toBeUndefined();
+    expect(options(true, false).hooks?.PreToolUse).toBeUndefined();
+    const hook = options(true, true).hooks!.PreToolUse![0]!.hooks[0]!;
+    const invoke = (background: boolean) =>
+      hook(
+        {
+          hook_event_name: "PreToolUse",
+          session_id: "test",
+          transcript_path: "/test",
+          cwd: "/workspace",
+          tool_name: "Agent",
+          tool_input: { run_in_background: background },
+          tool_use_id: "tool",
+        },
+        undefined,
+        { signal: new AbortController().signal },
+      );
+    expect(await invoke(false)).toEqual({});
+    expect(await invoke(true)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
   });
 
   it("gives native subagents browser and device blocks only with the corresponding access", async () => {

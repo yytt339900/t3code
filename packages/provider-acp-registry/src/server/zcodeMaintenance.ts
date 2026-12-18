@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import type { AcpRegistrySettings } from "../settings.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
-export const ZCODE_NPM_PACKAGE_NAME = "zcode-acp-server";
+const ZCODE_NPM_PACKAGE_NAME = "zcode-acp-server";
 
 const ZcodePackageManifestSchema = Schema.fromJsonString(
   Schema.Struct({

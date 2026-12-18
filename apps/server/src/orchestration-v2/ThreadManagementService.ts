@@ -31,7 +31,6 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
@@ -668,19 +667,6 @@ function latestSteerableRun(
     .toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
-// A child's load is its parent's own run plus the parent's other children still at work.
-function delegatedInFlight(
-  subagents: ReadonlyArray<OrchestrationV2Subagent>,
-  parentInstanceId: ProviderInstanceId,
-): Map<ProviderInstanceId, number> {
-  const inFlight = new Map<ProviderInstanceId, number>([[parentInstanceId, 1]]);
-  for (const task of subagents) {
-    if (task.origin !== "app_owned" || !isOrchestrationV2WorkActive(task.status)) continue;
-    inFlight.set(task.providerInstanceId, (inFlight.get(task.providerInstanceId) ?? 0) + 1);
-  }
-  return inFlight;
-}
-
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
@@ -919,16 +905,15 @@ const make = Effect.gen(function* () {
       if (!current.accountPoolEnabled) {
         return unrouted;
       }
+      // A caller naming an account opts out of automatic assignment.
+      if (command.type === "delegated_task.request" && options?.inheritedTarget === false)
+        return unrouted;
       const balancesFanOut =
         command.type === "delegated_task.request" && options?.inheritedTarget === true;
       const parent =
         command.type === "delegated_task.request"
           ? yield* orchestrator
-              .getThreadRecords(
-                command.parentThreadId,
-                balancesFanOut ? ["subagents"] : [],
-                balancesFanOut ? { omitSettledSubagents: true } : undefined,
-              )
+              .getThreadRecords(command.parentThreadId, [])
               .pipe(Effect.orElseSucceed(() => null))
           : null;
       const projectId =
@@ -998,11 +983,11 @@ const make = Effect.gen(function* () {
       if (balancesFanOut) {
         const reserved = reserveDelegatedInstance({
           ...selection,
-          inFlightByInstance: delegatedInFlight(parent?.subagents ?? [], requestedInstanceId),
+          inFlightByInstance: yield* orchestrator.getAccountPoolLoad(),
         });
-        if (reserved === null || reserved.instanceId === requestedInstanceId) {
-          reserved?.release();
-          return unrouted;
+        if (reserved === null) return unrouted;
+        if (reserved.instanceId === requestedInstanceId) {
+          return { command, release: reserved.release };
         }
         // The log yields, and a dispatch interrupted there never reaches its release.
         yield* logRouted(reserved.instanceId).pipe(
@@ -1012,7 +997,14 @@ const make = Effect.gen(function* () {
       }
       const selectedInstanceId = selectBestPooledInstance({
         ...selection,
-        ...(command.type === "thread.create" ? { switchMargin: 0 } : {}),
+        ...(command.type === "thread.create"
+          ? {
+              switchMargin: 0,
+              ...(current.accountPoolStrategy === "balanced"
+                ? { inFlightByInstance: yield* orchestrator.getAccountPoolLoad() }
+                : {}),
+            }
+          : {}),
       });
       if (selectedInstanceId === null || selectedInstanceId === requestedInstanceId) {
         return unrouted;

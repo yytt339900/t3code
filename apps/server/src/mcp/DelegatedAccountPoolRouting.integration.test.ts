@@ -55,6 +55,7 @@ const makeAdapter = (
   instanceId: ProviderInstanceId,
   cwd: string,
   endTurn?: Deferred.Deferred<void>,
+  onStart?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => void,
 ) => {
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
@@ -133,6 +134,7 @@ const makeAdapter = (
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn: (turn) =>
             Effect.gen(function* () {
+              onStart?.(turn);
               runningTurn = {
                 id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
                 providerThreadId: turn.providerThread.id,
@@ -170,8 +172,7 @@ const makeAdapter = (
   return adapter;
 };
 
-// Every account reports the same quota, so only the work already on one tells them apart.
-const snapshot = (instanceId: ProviderInstanceId): ServerProvider => ({
+const snapshot = (instanceId: ProviderInstanceId, usedPercent: number): ServerProvider => ({
   instanceId,
   driver,
   enabled: true,
@@ -185,29 +186,42 @@ const snapshot = (instanceId: ProviderInstanceId): ServerProvider => ({
   skills: [],
   usageLimits: {
     checkedAt: IsoDateTime.make("2026-12-10T00:00:00.000Z"),
-    windows: [{ id: "five_hour", kind: "session", label: "5-hour", usedPercent: 20 }],
+    windows: [{ id: "five_hour", kind: "session", label: "5-hour", usedPercent }],
   },
 });
 
-const makeLayer = (cwd: string, endParentTurn?: Deferred.Deferred<void>) => {
+const makeLayer = (
+  cwd: string,
+  endParentTurn?: Deferred.Deferred<void>,
+  options?: {
+    readonly busyPeer?: boolean;
+    readonly onStart?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => void;
+  },
+) => {
   const layerAdapters = ProviderAdapterRegistry.layerFromAdapters(
     accounts.map((instanceId) =>
-      makeAdapter(instanceId, cwd, instanceId === main ? endParentTurn : undefined),
+      makeAdapter(
+        instanceId,
+        cwd,
+        instanceId === main ? endParentTurn : undefined,
+        options?.onStart,
+      ),
     ),
   );
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "delegated-account-pool-routing" },
-    layerAdapters,
-    { runEffectWorker: false },
-  );
   // A project enables only the default "claudeAgent" until settings list the other accounts.
-  const settings = ServerSettings.layerTest({
+  const accountSettings = {
     accountPoolEnabled: true,
     providerInstances: {
       [pooled("claude-team1")]: { driver, enabled: true },
       [pooled("claude-team2")]: { driver, enabled: true },
     },
-  });
+  };
+  const settings = ServerSettings.layerTest(accountSettings);
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    { name: "delegated-account-pool-routing" },
+    layerAdapters,
+    { runEffectWorker: false, settings: accountSettings },
+  );
   const layerOrchestration = Layer.merge(
     layerOrchestrator,
     ThreadManagementService.layer.pipe(
@@ -224,7 +238,11 @@ const makeLayer = (cwd: string, endParentTurn?: Deferred.Deferred<void>) => {
       Layer.mergeAll(
         layerAdapters,
         Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed(accounts.map(snapshot)),
+          getProviders: Effect.succeed(
+            accounts.map((id) =>
+              snapshot(id, options?.busyPeer && id === pooled("claude-team1") ? 80 : 20),
+            ),
+          ),
         }),
         Layer.mock(ProjectService.ProjectService)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
@@ -307,9 +325,11 @@ const routesOf = (orchestrator: Orchestrator.OrchestratorV2Shape) =>
 it.effect("a delegated task that names no account spreads its parent's fan-out over the pool", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("delegated-account-pool-routing");
+    const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
     yield* Effect.gen(function* () {
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const orchestrator = yield* startParent(cwd);
+      assert.equal(started[0]?.runtimePolicy.pooledSubagents, true);
       for (const task of ["First", "Second", "Third"]) {
         yield* service.delegateTask(caller, { task, mode: "async" });
       }
@@ -320,7 +340,7 @@ it.effect("a delegated task that names no account spreads its parent's fan-out o
         Second: pooled("claude-team2"),
         Third: main,
       });
-    }).pipe(Effect.provide(makeLayer(cwd)));
+    }).pipe(Effect.provide(makeLayer(cwd, undefined, { onStart: (turn) => started.push(turn) })));
   }),
 );
 
@@ -342,7 +362,12 @@ it.effect("a delegated task that names an account keeps it", () =>
         First: pooled("claude-team1"),
         Second: pooled("claude-team1"),
       });
-    }).pipe(Effect.provide(makeLayer(cwd)));
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      for (const child of parent.subagents) {
+        const projection = yield* orchestrator.getThreadProjection(child.childThreadId!);
+        assert.equal(projection.runs[0]?.providerInstanceId, pooled("claude-team1"));
+      }
+    }).pipe(Effect.provide(makeLayer(cwd, undefined, { busyPeer: true })));
   }),
 );
 

@@ -1937,7 +1937,19 @@ const make = Effect.gen(function* () {
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
         ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
       ];
-      for (const candidate of orderedCandidates) {
+      // A driver can expose several agents or plans with different catalogs.
+      const requestedModel = input.target?.model;
+      const matching =
+        requestedModel === undefined
+          ? []
+          : orderedCandidates.filter(
+              (candidate) =>
+                advertisedModel(candidate, requestedModel) !== undefined ||
+                antigravitySuffixedModel(candidate, requestedModel) !== undefined ||
+                modelCatalogSwitchedByOptions(candidate, requestedModel, input.target?.options) !==
+                  undefined,
+            );
+      for (const candidate of matching.length > 0 ? matching : orderedCandidates) {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
           (yield* threadManagement.isProviderInstanceEnabledForProject({

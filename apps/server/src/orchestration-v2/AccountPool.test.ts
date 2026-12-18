@@ -1,5 +1,6 @@
 import {
   IsoDateTime,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
@@ -12,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isAccountInCooldown,
+  preferPooledSubagents,
   recordAccountCooldown,
   reserveDelegatedInstance,
   selectBestPooledInstance,
@@ -184,7 +186,7 @@ describe("AccountPool", () => {
           makeWindow({
             id: "weekly",
             kind: "weekly",
-            usedPercent: 60,
+            usedPercent: 55,
             resetsAt: "2026-12-01T14:00:00.000Z", // 2 hours left
             windowDurationMins: 10_080,
           }),
@@ -263,8 +265,9 @@ describe("AccountPool", () => {
   });
 
   it("preserves prompt cache on balanced turns until low quota or a large rebalance gap", () => {
-    const pick = (usedA: number, usedB: number) =>
+    const pick = (usedA: number, usedB: number, recentlySwitched = false) =>
       selectPooledTurnInstance({
+        recentlySwitched,
         providers: [
           makeProvider({
             instanceId: "claude-a",
@@ -281,14 +284,99 @@ describe("AccountPool", () => {
         nowMs: NOW_MS,
       });
 
-    // 55% vs 85% remaining (30% gap < 35%): stay on claude-a to preserve prompt cache.
-    expect(pick(45, 15)).toBe("claude-a");
-    // 55% vs 90% remaining (35% gap >= 35%): rebalance to claude-b.
-    expect(pick(45, 10)).toBe("claude-b");
-    // 15% vs 35% remaining (< 20% floor with 20% gain >= 15%): preemptively switch.
-    expect(pick(85, 65)).toBe("claude-b");
-    // 15% vs 25% remaining (< 20% floor, but gain 10% < 15%): stay on claude-a.
-    expect(pick(85, 75)).toBe("claude-a");
+    expect(pick(45, 21)).toBe("claude-a");
+    expect(pick(45, 20)).toBe("claude-b");
+    expect(pick(45, 20, true)).toBe("claude-a");
+    expect(pick(80, 70)).toBe("claude-a");
+    expect(pick(85, 76)).toBe("claude-a");
+    expect(pick(85, 75, true)).toBe("claude-b");
+    expect(pick(95, 94, true)).toBe("claude-b");
+    expect(pick(96, 95)).toBe("claude-a");
+  });
+
+  it("prefers delegation only for an unpinned pool with several usable accounts for this project and model", () => {
+    const parent = makeProvider({ instanceId: "claudeAgent" });
+    const peer = makeProvider({ instanceId: "peer" });
+    const projectId = ProjectId.make("project:test");
+    const settings = {
+      accountPoolEnabled: true,
+      accountPoolPinnedInstances: {},
+      projectSettingsOverrides: {},
+      providerInstances: { [peer.instanceId]: { driver: peer.driver, enabled: true } },
+    };
+    const input = {
+      providers: [parent, peer],
+      requestedInstanceId: parent.instanceId,
+      model: "claude-opus-5-5",
+      nowMs: NOW_MS,
+    };
+    expect(preferPooledSubagents(settings, projectId, input)).toBe(true);
+    expect(
+      preferPooledSubagents({ ...settings, accountPoolEnabled: false }, projectId, input),
+    ).toBe(false);
+    expect(
+      preferPooledSubagents(
+        { ...settings, accountPoolPinnedInstances: { claudeAgent: peer.instanceId } },
+        projectId,
+        input,
+      ),
+    ).toBe(false);
+    expect(
+      preferPooledSubagents(
+        {
+          ...settings,
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [peer.instanceId]: { enabled: false } } },
+          },
+        },
+        projectId,
+        input,
+      ),
+    ).toBe(false);
+    for (const unavailable of [
+      { ...peer, models: [] },
+      { ...peer, accountPoolKey: "other" },
+      makeProvider({
+        instanceId: "peer",
+        windows: [makeWindow({ id: "session", kind: "session", usedPercent: 100 })],
+      }),
+    ]) {
+      expect(
+        preferPooledSubagents(settings, projectId, { ...input, providers: [parent, unavailable] }),
+      ).toBe(false);
+    }
+  });
+
+  it("bounds reset preference and compares the raw gap before ranking eligible peers", () => {
+    const provider = (instanceId: string, usedPercent: number, resetsAt?: string) =>
+      makeProvider({
+        instanceId,
+        windows: [
+          makeWindow({
+            id: "five_hour",
+            kind: "session",
+            usedPercent,
+            ...(resetsAt ? { resetsAt } : {}),
+          }),
+        ],
+      });
+    const active = provider("active", 58, "2026-12-01T13:10:00.000Z");
+    const fresh = provider("fresh", 0);
+    const input = {
+      providers: [active, fresh],
+      requestedInstanceId: active.instanceId,
+      strategy: "balanced" as const,
+      model: "claude-opus-5-5",
+      nowMs: NOW_MS,
+      switchMargin: 0,
+    };
+    expect(selectBestPooledInstance(input)).toBe(fresh.instanceId);
+    expect(selectPooledTurnInstance(input)).toBe(fresh.instanceId);
+    const eligible = provider("eligible", 33);
+    const expiring = provider("expiring", 34, "2026-12-01T12:01:00.000Z");
+    expect(selectPooledTurnInstance({ ...input, providers: [active, expiring, eligible] })).toBe(
+      eligible.instanceId,
+    );
   });
 
   it("drains active lowest-remaining accounts before touching fresh accounts in drain_first mode", () => {

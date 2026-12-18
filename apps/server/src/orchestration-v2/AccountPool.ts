@@ -1,4 +1,11 @@
-import type { AccountPoolStrategy, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ProjectId,
+  type ServerSettings,
+  type AccountPoolStrategy,
+  type ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 
 import { accountPoolKey } from "@t3tools/shared/accountPool";
 import { applicableUsageWindows, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -12,18 +19,19 @@ const DAY_MS = 24 * HOUR_MS;
 const DEFAULT_ACCOUNT_POOL_SWITCH_MARGIN = 5;
 const UNKNOWN_QUOTA_REMAINING = 50;
 const DEFAULT_USAGE_LIMIT_COOLDOWN_MS = 15 * MINUTE_MS;
-const MIN_TIME_REMAINING_RATIO = 0.05;
+const MAX_RESET_BONUS = 10;
 const IMMINENT_RESET_WINDOW_MS = 2 * HOUR_MS;
 
 // Balanced mode preserves prompt cache until the active account either approaches exhaustion
 // or lags far enough behind the pool's best account to warrant a context handoff.
 const BALANCED_PREEMPTIVE_REMAINING_FLOOR = 20;
-const BALANCED_PREEMPTIVE_MIN_GAIN = 15;
-const BALANCED_REBALANCE_GAP = 35;
+const BALANCED_PREEMPTIVE_MIN_GAIN = 10;
+const BALANCED_REBALANCE_GAP = 25;
+export const BALANCED_SWITCH_PROTECTION_MS = 10 * MINUTE_MS;
 
 // Drain-first mode keeps prompt cache until the active account hits the low-water floor,
 // then preemptively switches before a 429 rate-limit failure.
-const DRAIN_LOW_WATER_REMAINING = 5;
+const LOW_WATER_REMAINING = 5;
 // Parallel subagent fan-out overflows to peer accounts once projected remaining drops to or below this buffer.
 const DRAIN_SUBAGENT_OVERFLOW_FLOOR = 15;
 
@@ -109,12 +117,10 @@ interface AnalyzedCandidate {
   readonly index: number;
   readonly bottleneckRemaining: number;
   readonly projectedRemaining: number;
-  readonly minHeadroom: number;
-  readonly avgHeadroom: number;
+  readonly score: number;
   readonly activated: boolean;
   readonly soonestResetMs: number;
   readonly imminentResetMs: number;
-  readonly imminentResetRemaining: number;
 }
 
 function analyzeCandidate(
@@ -135,23 +141,19 @@ function analyzeCandidate(
       index,
       bottleneckRemaining: UNKNOWN_QUOTA_REMAINING,
       projectedRemaining: projected,
-      minHeadroom: projected,
-      avgHeadroom: projected,
+      score: projected,
       activated: false,
       soonestResetMs: Number.POSITIVE_INFINITY,
       imminentResetMs: Number.POSITIVE_INFINITY,
-      imminentResetRemaining: 0,
     };
   }
 
   let bottleneckRemaining = 100;
   let projectedRemaining = Number.POSITIVE_INFINITY;
-  let minHeadroom = Number.POSITIVE_INFINITY;
-  let sumHeadroom = 0;
+  let score = Number.POSITIVE_INFINITY;
   let activated = false;
   let soonestResetMs = Number.POSITIVE_INFINITY;
   let imminentResetMs = Number.POSITIVE_INFINITY;
-  let imminentResetRemaining = 0;
 
   for (const window of windows) {
     const remaining = Math.max(0, Math.min(100, 100 - window.usedPercent));
@@ -164,25 +166,22 @@ function analyzeCandidate(
         : hasFutureReset
           ? fallbackWindowDurationMs(window.kind)
           : null;
-    const timeLeftRatio =
+    // A reset can break a near tie, but cannot outweigh a large gap in remaining quota.
+    const bonus =
       hasFutureReset && durationMs !== null && durationMs > 0
-        ? Math.max(MIN_TIME_REMAINING_RATIO, Math.min(1, (resetMs - nowMs) / durationMs))
-        : 1;
-    const headroom = effectiveRemaining / timeLeftRatio;
-
+        ? MAX_RESET_BONUS * Math.max(0, 1 - (resetMs - nowMs) / durationMs)
+        : 0;
+    score = Math.min(score, effectiveRemaining + bonus);
     if (remaining < bottleneckRemaining) bottleneckRemaining = remaining;
     if (effectiveRemaining < projectedRemaining) projectedRemaining = effectiveRemaining;
-    if (headroom < minHeadroom) minHeadroom = headroom;
-    sumHeadroom += headroom;
 
     if (window.usedPercent > 0 || (window.kind === "session" && hasFutureReset)) {
       activated = true;
     }
     if (hasFutureReset && remaining > 0) {
       if (resetMs < soonestResetMs) soonestResetMs = resetMs;
-      if (resetMs - nowMs <= IMMINENT_RESET_WINDOW_MS && remaining > DRAIN_LOW_WATER_REMAINING) {
+      if (resetMs - nowMs <= IMMINENT_RESET_WINDOW_MS && remaining > LOW_WATER_REMAINING) {
         if (resetMs < imminentResetMs) imminentResetMs = resetMs;
-        if (remaining > imminentResetRemaining) imminentResetRemaining = remaining;
       }
     }
   }
@@ -192,27 +191,24 @@ function analyzeCandidate(
     index,
     bottleneckRemaining,
     projectedRemaining,
-    minHeadroom,
-    avgHeadroom: sumHeadroom / windows.length,
+    score,
     activated,
     soonestResetMs,
     imminentResetMs,
-    imminentResetRemaining,
   };
 }
 
 function compareBalanced(left: AnalyzedCandidate, right: AnalyzedCandidate): number {
   return (
-    right.minHeadroom - left.minHeadroom ||
-    right.avgHeadroom - left.avgHeadroom ||
+    right.score - left.score ||
     right.projectedRemaining - left.projectedRemaining ||
     left.index - right.index
   );
 }
 
 function compareDrainFirst(left: AnalyzedCandidate, right: AnalyzedCandidate): number {
-  const leftAbove = left.bottleneckRemaining > DRAIN_LOW_WATER_REMAINING ? 0 : 1;
-  const rightAbove = right.bottleneckRemaining > DRAIN_LOW_WATER_REMAINING ? 0 : 1;
+  const leftAbove = left.bottleneckRemaining > LOW_WATER_REMAINING ? 0 : 1;
+  const rightAbove = right.bottleneckRemaining > LOW_WATER_REMAINING ? 0 : 1;
   if (leftAbove !== rightAbove) return leftAbove - rightAbove;
 
   const leftActive = left.activated ? 0 : 1;
@@ -235,6 +231,34 @@ function compareDrainFirst(left: AnalyzedCandidate, right: AnalyzedCandidate): n
     return left.soonestResetMs - right.soonestResetMs;
   }
   return left.index - right.index;
+}
+
+export function preferPooledSubagents(
+  settings: Pick<
+    ServerSettings,
+    | "accountPoolEnabled"
+    | "accountPoolPinnedInstances"
+    | "projectSettingsOverrides"
+    | "providerInstances"
+  >,
+  projectId: ProjectId,
+  input: Pick<
+    SelectBestPooledInstanceInput,
+    "providers" | "requestedInstanceId" | "model" | "nowMs"
+  >,
+): boolean {
+  if (!settings.accountPoolEnabled) return false;
+  const requested = input.providers.find((p) => p.instanceId === input.requestedInstanceId);
+  if (!requested || settings.accountPoolPinnedInstances[accountPoolKey(requested)] !== undefined)
+    return false;
+  return (
+    collectEligibleCandidates({
+      ...input,
+      providers: input.providers.filter((p) =>
+        resolveProjectProviderInstanceEnabled(settings, projectId, p.instanceId),
+      ),
+    }).length > 1
+  );
 }
 
 function collectEligibleCandidates(
@@ -344,10 +368,7 @@ export function selectBestPooledInstance(
     const requestedScore = scored.find(
       (entry) => entry.provider.instanceId === input.requestedInstanceId,
     );
-    if (
-      requestedScore !== undefined &&
-      best.minHeadroom - requestedScore.minHeadroom <= switchMargin
-    ) {
+    if (requestedScore !== undefined && best.score - requestedScore.score <= switchMargin) {
       return input.requestedInstanceId;
     }
   }
@@ -360,11 +381,10 @@ export function selectBestPooledInstance(
  * Preserves prompt cache on the current account unless it becomes ineligible or hits the active
  * strategy's rebalance / low-water threshold.
  */
-export function selectPooledTurnInstance(input: SelectBestPooledInstanceInput): ProviderInstanceId {
+export function pooledTurnDecision(input: SelectBestPooledInstanceInput) {
+  const stay = { instanceId: input.requestedInstanceId, reason: "keep" } as const;
   const candidates = collectEligibleCandidates(input);
-  if (candidates.length === 0) {
-    return input.requestedInstanceId;
-  }
+  if (candidates.length === 0) return stay;
 
   const scored = candidates.map((provider, index) =>
     analyzeCandidate(
@@ -377,41 +397,42 @@ export function selectPooledTurnInstance(input: SelectBestPooledInstanceInput): 
   );
   const requested = scored.find((entry) => entry.provider.instanceId === input.requestedInstanceId);
   if (requested === undefined) {
-    return pickBestCandidate(scored, input.strategy, false).provider.instanceId;
+    return {
+      instanceId: pickBestCandidate(scored, input.strategy, false).provider.instanceId,
+      reason: "ineligible",
+    } as const;
   }
 
-  if (input.strategy === "drain_first") {
-    if (requested.bottleneckRemaining > DRAIN_LOW_WATER_REMAINING) {
-      return input.requestedInstanceId;
-    }
-    const healthierPeers = scored.filter(
-      (candidate) =>
-        candidate.provider.instanceId !== input.requestedInstanceId &&
-        candidate.bottleneckRemaining > DRAIN_LOW_WATER_REMAINING,
-    );
-    if (healthierPeers.length === 0) {
-      return input.requestedInstanceId;
-    }
-    return [...healthierPeers].sort(compareDrainFirst)[0]!.provider.instanceId;
-  }
+  const remaining = requested.bottleneckRemaining;
+  const low = remaining < BALANCED_PREEMPTIVE_REMAINING_FLOOR;
+  if (input.strategy === "drain_first" && remaining > LOW_WATER_REMAINING) return stay;
 
-  const best = [...scored].sort(compareBalanced)[0]!;
-  if (best.provider.instanceId === input.requestedInstanceId) {
-    return input.requestedInstanceId;
-  }
-  const remainingGap = best.bottleneckRemaining - requested.bottleneckRemaining;
-  const lowQuotaSwitch =
-    requested.bottleneckRemaining < BALANCED_PREEMPTIVE_REMAINING_FLOOR &&
-    remainingGap >= BALANCED_PREEMPTIVE_MIN_GAIN;
-  const rebalanceSwitch = remainingGap >= BALANCED_REBALANCE_GAP;
-  const expiringQuotaSwitch =
-    Number.isFinite(best.imminentResetMs) &&
-    best.imminentResetRemaining >= BALANCED_REBALANCE_GAP &&
-    !Number.isFinite(requested.imminentResetMs);
+  // Eligibility for a handoff uses real quota. Only rank peers that clear the threshold.
+  const peers = scored.filter((peer) =>
+    remaining <= LOW_WATER_REMAINING
+      ? peer.bottleneckRemaining > LOW_WATER_REMAINING
+      : peer.bottleneckRemaining - remaining >=
+        (low ? BALANCED_PREEMPTIVE_MIN_GAIN : BALANCED_REBALANCE_GAP),
+  );
+  const best = peers.sort(
+    input.strategy === "drain_first" ? compareDrainFirst : compareBalanced,
+  )[0];
+  if (!best) return stay;
+  return {
+    instanceId: best.provider.instanceId,
+    reason: low ? "low-quota" : "rebalance",
+    remaining,
+    targetRemaining: best.bottleneckRemaining,
+  } as const;
+}
 
-  return lowQuotaSwitch || rebalanceSwitch || expiringQuotaSwitch
-    ? best.provider.instanceId
-    : input.requestedInstanceId;
+export function selectPooledTurnInstance(
+  input: SelectBestPooledInstanceInput & { readonly recentlySwitched?: boolean },
+): ProviderInstanceId {
+  const decision = pooledTurnDecision(input);
+  return input.recentlySwitched && decision.reason === "rebalance"
+    ? input.requestedInstanceId
+    : decision.instanceId;
 }
 
 export interface ReservedDelegatedInstance {

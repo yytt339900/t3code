@@ -86,6 +86,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_POOL_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
@@ -3884,6 +3885,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
+      let pooledSubagents = false;
       // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
       const syncBackgroundCompaction = Effect.fnUntraced(function* (continuation: boolean) {
         if (yield* backgroundCompactionEnabled) {
@@ -4052,6 +4054,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
             if (!continuation) yield* applySelection(turnInput.modelSelection);
+            const pooled = turnInput.runtimePolicy.pooledSubagents === true;
+            if (!continuation && mcpSession !== undefined && (pooled || pooledSubagents)) {
+              yield* request({
+                type: "prompt",
+                message: `/${PI_T3_POOL_COMMAND} ${pooled ? "on" : "off"}`,
+              }).pipe(
+                Effect.tap(() => Effect.sync(() => (pooledSubagents = pooled))),
+                Effect.ignore,
+              );
+            }
             yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({

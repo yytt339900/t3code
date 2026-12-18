@@ -119,12 +119,12 @@ export const OrchestratorMcpModelSelection = Schema.Any.check(
 export const OrchestratorMcpTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({
-      description: "Provider instance id from `orchestrator_capabilities`.",
+      description: "Exact account from `orchestrator_capabilities`. Omit for pooled delegation.",
     }),
   ),
   driverKind: Schema.optional(
     ProviderDriverKind.annotate({
-      description: "Prefer `providerInstanceId`.",
+      description: "Provider from `orchestrator_capabilities`. Lets T3 choose the account.",
     }),
   ),
   model: Schema.optional(TrimmedNonEmptyString),

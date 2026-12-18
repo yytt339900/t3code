@@ -50,6 +50,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { preferPooledSubagents } from "./AccountPool.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -480,6 +482,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -3249,6 +3252,16 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      const pooledSubagents =
+        settings.accountPoolEnabled &&
+        Option.isSome(providerRegistry) &&
+        preferPooledSubagents(settings, projection.thread.projectId, {
+          providers: yield* providerRegistry.value.getProviders,
+          requestedInstanceId: run.providerInstanceId,
+          model: run.modelSelection.model,
+          nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+        });
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -3312,7 +3325,9 @@ export const layer: Layer.Layer<
             : { senderThreadId: message.senderThreadId }),
         },
         modelSelection: run.modelSelection,
-        runtimePolicy: resolvedRuntimePolicy,
+        runtimePolicy: pooledSubagents
+          ? { ...resolvedRuntimePolicy, pooledSubagents }
+          : resolvedRuntimePolicy,
       });
     });
 

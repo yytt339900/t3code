@@ -880,6 +880,14 @@ export interface ProjectionStoreV2Shape {
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
+  readonly getAccountPoolLoad: () => Effect.Effect<
+    ReadonlyMap<ProviderInstanceId, number>,
+    ProjectionStoreV2Error
+  >;
+  readonly hasRecentAccountSwitch: (
+    threadId: ThreadId,
+    since: string,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Threads whose latest executed run is running on one account, for the mid-turn quota switch. */
   readonly getQuotaSwitchCandidates: (input: {
     readonly instanceId: ProviderInstanceId;
@@ -6545,6 +6553,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
+
+    const getAccountPoolLoad = Effect.fn("ProjectionStore.getAccountPoolLoad")(
+      function* () {
+        // App-owned children already have a run. Native children may outlive their parent run.
+        const rows = yield* sql<{ readonly instance: string; readonly load: number }>`
+        SELECT provider_instance_id AS instance, COUNT(*) AS load FROM (
+          SELECT provider_instance_id FROM orchestration_v2_projection_runs
+          -- Use the recovery index predicate before excluding queued and waiting work.
+          WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            AND status IN ('preparing', 'starting', 'running')
+          UNION ALL
+          SELECT provider_instance_id FROM orchestration_v2_projection_subagents
+          WHERE origin = 'provider_native' AND status IN ('pending', 'running', 'waiting')
+        ) WHERE provider_instance_id IS NOT NULL GROUP BY provider_instance_id
+      `;
+        return new Map(rows.map((row) => [ProviderInstanceId.make(row.instance), row.load]));
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    const hasRecentAccountSwitch: ProjectionStoreV2Shape["hasRecentAccountSwitch"] = (
+      threadId,
+      since,
+    ) =>
+      sql`
+        SELECT 1 FROM orchestration_v2_projection_runs r
+        WHERE r.thread_id = ${threadId} AND r.status <> 'rolled_back'
+          AND (r.completed_at IS NULL OR r.completed_at > ${since})
+          AND json_extract(r.payload_json, '$.startedAt') > ${since}
+          AND r.provider_instance_id <> (
+            SELECT prev.provider_instance_id FROM orchestration_v2_projection_runs prev
+            WHERE prev.thread_id = r.thread_id AND prev.ordinal < r.ordinal
+              AND prev.status <> 'rolled_back' AND json_extract(prev.payload_json, '$.startedAt') IS NOT NULL
+            ORDER BY prev.ordinal DESC LIMIT 1
+          )
+        ORDER BY r.ordinal DESC LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(threadId)),
+      );
 
     const getQuotaSwitchCandidates = Effect.fn("ProjectionStore.getQuotaSwitchCandidates")(
       function* (input: Parameters<ProjectionStoreV2Shape["getQuotaSwitchCandidates"]>[0]) {
@@ -12801,6 +12849,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      getAccountPoolLoad: readOnReader(getAccountPoolLoad),
+      hasRecentAccountSwitch: readOnReader(hasRecentAccountSwitch),
       getQuotaSwitchCandidates: readOnReader(getQuotaSwitchCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
