@@ -29,8 +29,14 @@ const KNOWN_SHARED_DIRECTORIES = [
   "thread-writer-locks",
 ] as const;
 
-// auth.lock guards the shadow home's private auth.json.
-const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
+// auth.lock and auth.json.lock guard the shadow home's private auth.json; bundle and model caches are account-scoped.
+const PRIVATE_ENTRY_NAMES = new Set([
+  "auth.json",
+  "auth.json.lock",
+  "auth.lock",
+  "cloud-config-bundle-cache.json",
+  "models_cache.json",
+]);
 // Codex writes originator-partitioned catalogs as models_cache.<originator>.json.
 const PARTITIONED_MODELS_CACHE_PATTERN = /^models_cache\.[^.]+\.json$/;
 
@@ -40,6 +46,15 @@ function isPrivateEntryName(entryName: string): boolean {
 
 // Finder maintains metadata separately for each directory, including shadow homes.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
+// Codex creates per-home turn metadata SQLite caches and WAL/SHM sidecars on demand.
+const SHADOW_LOCAL_ENTRY_PATTERNS = [/^turn_metadata_\d+\.sqlite(?:-shm|-wal|-journal)?$/];
+
+function isShadowLocalEntryName(entryName: string): boolean {
+  return (
+    SHADOW_LOCAL_ENTRY_NAMES.has(entryName) ||
+    SHADOW_LOCAL_ENTRY_PATTERNS.some((pattern) => pattern.test(entryName))
+  );
+}
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
 const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
   "mcp-oauth-locks",
@@ -431,7 +446,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
-    if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+    if (!isPrivateEntryName(entryName) && !isShadowLocalEntryName(entryName)) {
       entries.add(entryName);
     }
   }

@@ -167,8 +167,27 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           yield* fileSystem.makeDirectory(path.join(sharedHome, "log"));
           yield* fileSystem.makeDirectory(path.join(sharedHome, "memories"));
           yield* fileSystem.makeDirectory(path.join(sharedHome, "tmp"));
+          yield* writeTextFile(path.join(sharedHome, "turn_metadata_1.sqlite"), "shared-db");
+          yield* writeTextFile(path.join(sharedHome, "turn_metadata_1.sqlite-wal"), "shared-wal");
+          yield* writeTextFile(path.join(sharedHome, "turn_metadata_1.sqlite-shm"), "shared-shm");
+          yield* writeTextFile(
+            path.join(sharedHome, "cloud-config-bundle-cache.json"),
+            '{"shared":true}\n',
+          );
+          yield* writeTextFile(path.join(sharedHome, "auth.json.lock"), "");
           yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
           yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadow":true}\n');
+          yield* writeTextFile(path.join(shadowHome, "turn_metadata_1.sqlite"), "shadow-db");
+          yield* writeTextFile(path.join(shadowHome, "turn_metadata_1.sqlite-wal"), "shadow-wal");
+          yield* writeTextFile(path.join(shadowHome, "turn_metadata_1.sqlite-shm"), "shadow-shm");
+          yield* writeTextFile(
+            path.join(shadowHome, "cloud-config-bundle-cache.json"),
+            '{"shadow":true}\n',
+          );
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "auth.json.lock"),
+            path.join(shadowHome, "auth.json.lock"),
+          );
           yield* fileSystem.makeDirectory(path.join(shadowHome, "log"), { recursive: true });
           yield* fileSystem.makeDirectory(path.join(shadowHome, "memories"), { recursive: true });
           yield* fileSystem.makeDirectory(path.join(shadowHome, "tmp"), { recursive: true });
@@ -192,11 +211,23 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           const tmpLinkResult = yield* fileSystem
             .readLink(path.join(shadowHome, "tmp"))
             .pipe(Effect.result);
+          const turnMetadataContents = yield* fileSystem.readFileString(
+            path.join(shadowHome, "turn_metadata_1.sqlite"),
+          );
+          const bundleContents = yield* fileSystem.readFileString(
+            path.join(shadowHome, "cloud-config-bundle-cache.json"),
+          );
+          const authJsonLockExists = yield* fileSystem.exists(
+            path.join(shadowHome, "auth.json.lock"),
+          );
 
           expect(configTarget).toBe(path.join(sharedHome, "config.toml"));
           expect(logLinkResult._tag).toBe("Failure");
           expect(memoriesLinkResult._tag).toBe("Failure");
           expect(tmpLinkResult._tag).toBe("Failure");
+          expect(turnMetadataContents).toBe("shadow-db");
+          expect(bundleContents).toContain("shadow");
+          expect(authJsonLockExists).toBe(false);
         }),
     );
 
