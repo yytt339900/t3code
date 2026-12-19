@@ -85,10 +85,11 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 ## Suggested next prompt
 
-After a Claude or Codex turn completes, the empty composer shows a predicted next message (tab complete). This is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
+After a turn completes, the empty composer shows a predicted next message (tab complete). This is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
 
 - Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
-- Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
+- **Suggest next prompt model** chooses what writes the prediction. With **Each thread's own model**, Codex and Claude Code predict themselves and T3 asks the thread's own model for agents that cannot, such as Antigravity, ZCode and Qwen Code. With **A dedicated model**, every agent uses the model you pick.
+- Each suggestion uses one request on that model's plan. Claude skips suggestions on the first turn and near usage limits.
 - Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
 
 ## Edit an earlier prompt

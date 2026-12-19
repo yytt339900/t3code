@@ -36,6 +36,7 @@ import * as OpenCodeAdapterV2 from "./adapter.ts";
 import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type { RunnerTextGeneration } from "@t3tools/provider-core/server/textGenerationOperations";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
@@ -207,8 +208,8 @@ function selectOpenCodeRuntimeAdapter(input: {
 
 function selectOpenCodeRuntimeTextGeneration(
   resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>,
-  v1: ProviderTextGeneration,
-  v2: ProviderTextGeneration,
+  v1: RunnerTextGeneration,
+  v2: RunnerTextGeneration,
 ): ProviderTextGeneration {
   return {
     generateCommitMessage: (input) =>
@@ -245,6 +246,11 @@ function selectOpenCodeRuntimeTextGeneration(
       byOpenCodeRuntime(resolve, {
         v1: v1.generatePlainLanguageTranslation(input),
         v2: v2.generatePlainLanguageTranslation(input),
+      }),
+    generatePromptSuggestion: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.generatePromptSuggestion(input),
+        v2: v2.generatePromptSuggestion(input),
       }),
   };
 }

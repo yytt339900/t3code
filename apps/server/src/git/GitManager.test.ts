@@ -325,6 +325,7 @@ function createTextGeneration(
       Effect.succeed({ transcription: "processed transcript" }),
     generatePlainLanguageTranslation: () =>
       Effect.succeed({ translation: "plain language translation" }),
+    generatePromptSuggestion: () => Effect.succeed({ suggestion: "next prompt" }),
     ...overrides,
   };
 
@@ -378,6 +379,7 @@ function createTextGeneration(
       implementation.generateTranscriptionPostProcessing(input),
     generatePlainLanguageTranslation: (input) =>
       implementation.generatePlainLanguageTranslation(input),
+    generatePromptSuggestion: (input) => implementation.generatePromptSuggestion(input),
   };
 }
 

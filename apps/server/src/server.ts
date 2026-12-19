@@ -262,6 +262,8 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import * as PromptSuggestionService from "./orchestration-v2/PromptSuggestionService.ts";
+import * as PromptSuggestions from "./orchestration-v2/PromptSuggestions.ts";
 import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
@@ -722,6 +724,19 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
+const layerPromptSuggestionWorker = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrator = yield* OrchestratorV2;
+    const service = yield* PromptSuggestionService.make;
+    yield* service.start(orchestrator.streamDomainEvents);
+  }),
+).pipe(
+  // The same layer object the session manager merges, so one build shares one store.
+  Layer.provide(PromptSuggestions.layer),
+  Layer.provide(ProjectionStoreV2.layer),
+  Layer.provide(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
+);
+
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
     const orchestrator = yield* OrchestratorV2;
@@ -786,6 +801,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
+  layerPromptSuggestionWorker,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),

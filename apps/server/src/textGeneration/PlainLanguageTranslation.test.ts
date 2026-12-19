@@ -51,6 +51,7 @@ describe("PlainLanguageTranslation", () => {
               calls.push({ prompt: input.prompt, modelSelection: input.modelSelection });
               return { translation: `大白话第${calls.length}段` };
             }),
+          generatePromptSuggestion: () => Effect.die("unused"),
         }),
       );
 

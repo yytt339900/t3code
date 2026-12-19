@@ -45,7 +45,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
 import {
@@ -94,6 +93,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as PromptSuggestions from "./PromptSuggestions.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
@@ -128,8 +128,6 @@ type ProviderRetryItem = ProviderErrorItem & {
   readonly providerThreadId: ProviderThreadId;
   readonly retry: NonNullable<ProviderErrorItem["retry"]>;
 };
-/** Suggestions outlive their sessions, so keep only the most recently updated threads. */
-const MAX_PROMPT_SUGGESTIONS = 256;
 const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "starting",
@@ -550,9 +548,7 @@ export const layerWithOptions = (
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
-      const promptSuggestionStore = yield* SubscriptionRef.make<
-        ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
-      >(new Map());
+      const promptSuggestions = yield* PromptSuggestions.PromptSuggestions;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -568,11 +564,16 @@ export const layerWithOptions = (
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
-      // Unreadable settings keep it off.
-      const promptSuggestionsEnabled = Option.isNone(serverSettings)
+      // Unreadable settings keep it off. A dedicated suggestion model predicts for every agent,
+      // which PromptSuggestionService does, so then the two stop predicting their own.
+      const nativePromptSuggestions = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.promptSuggestionsEnabled),
+            Effect.map(
+              (settings) =>
+                settings.promptSuggestionsEnabled &&
+                settings.promptSuggestionModelSelection === null,
+            ),
             Effect.orElseSucceed(() => false),
           );
       // Labs flag, read live: Codex picks it up when a thread loads, the others at once.
@@ -3319,18 +3320,9 @@ export const layerWithOptions = (
               );
             }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(nativeEvent.threadId);
-                next.set(nativeEvent.threadId, {
-                  runId: nativeEvent.runId,
-                  text: nativeEvent.text,
-                });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
+              return promptSuggestions.set(nativeEvent.threadId, {
+                runId: nativeEvent.runId,
+                text: nativeEvent.text,
               });
             }
             const tracked = retryStalls.track(nativeEvent);
@@ -3652,7 +3644,7 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
-                    promptSuggestions: promptSuggestionsEnabled,
+                    promptSuggestions: nativePromptSuggestions,
                     backgroundCompaction: backgroundCompactionEnabled,
                     ...(input.resumeFromSession === undefined
                       ? {}
@@ -4131,9 +4123,7 @@ export const layerWithOptions = (
           }),
         // Stored suggestions can outlive a deleted thread, so check the thread before serving one.
         subscribePromptSuggestion: (threadId) =>
-          SubscriptionRef.changes(promptSuggestionStore).pipe(
-            Stream.map((suggestions) => suggestions.get(threadId) ?? null),
-            Stream.changes,
+          promptSuggestions.changes(threadId).pipe(
             Stream.mapEffect((suggestion) =>
               suggestion === null
                 ? Effect.succeed(null)
@@ -4146,6 +4136,7 @@ export const layerWithOptions = (
           ),
       } satisfies ProviderSessionManagerV2Shape);
     }),
-  );
+    // Merged so the service that predicts for agents without their own writes the same store.
+  ).pipe(Layer.provideMerge(PromptSuggestions.layer));
 
 export const layer = layerWithOptions();

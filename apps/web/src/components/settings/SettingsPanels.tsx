@@ -1653,7 +1653,8 @@ function TextGeneratorTestButton({
 type DedicatedTextGenerationKey =
   | "sourceControlWriterModelSelection"
   | "speechPostProcessingModelSelection"
-  | "plainLanguageTranslationModelSelection";
+  | "plainLanguageTranslationModelSelection"
+  | "promptSuggestionModelSelection";
 
 function DedicatedTextGenerationModelRow({
   settingKey,
@@ -1668,6 +1669,7 @@ function DedicatedTextGenerationModelRow({
   textGenerationTargets,
   modelDisabledReason,
   onOpenProviderSetup,
+  ownModelMode,
 }: {
   readonly settingKey: DedicatedTextGenerationKey;
   readonly id?: string;
@@ -1685,6 +1687,8 @@ function DedicatedTextGenerationModelRow({
   readonly textGenerationTargets: ReturnType<typeof useTextGenerationTargets>;
   readonly modelDisabledReason: ReturnType<typeof useScopedModelDisabledReason>;
   readonly onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
+  /** Null then means each thread's own model, not the default model above. */
+  readonly ownModelMode?: { readonly label: string };
 }) {
   const gt = useGT();
   const settings = useScopedSettings();
@@ -1699,7 +1703,9 @@ function DedicatedTextGenerationModelRow({
       ? resolveSourceControlWriterModelSelection(settings, textGenerationProviders, projectId)
       : settingKey === "speechPostProcessingModelSelection"
         ? resolveSpeechPostProcessingModelSelection(settings, textGenerationProviders)
-        : resolvePlainLanguageTranslationModelSelection(settings, textGenerationProviders);
+        : settingKey === "promptSuggestionModelSelection"
+          ? (own ?? settings.textGenerationModelSelection)
+          : resolvePlainLanguageTranslationModelSelection(settings, textGenerationProviders);
   const selection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -1729,6 +1735,47 @@ function DedicatedTextGenerationModelRow({
     updateSettings({ [settingKey]: next });
   };
 
+  const picker = (
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <ProviderModelPicker
+        environmentId={environmentId}
+        activeInstanceId={selection.instanceId}
+        model={selection.model}
+        lockedProvider={null}
+        instanceEntries={instanceEntries}
+        modelOptionsByInstance={modelOptionsByInstance}
+        triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+        {...(mixed ? { triggerLabel: gt`Mixed` } : {})}
+        getModelDisabledReason={modelDisabledReason}
+        {...(onOpenProviderSetup ? { onOpenProviderSetup } : {})}
+        onInstanceModelChange={(instanceId, model) =>
+          saveModel(pickModelSelection(selection, instanceId, model))
+        }
+      />
+      {instanceEntry ? (
+        <TraitsPicker
+          provider={instanceEntry.driverKind}
+          models={instanceEntry.models}
+          model={selection.model}
+          modelOptions={selection.options ?? []}
+          allowPromptInjectedEffort={false}
+          includePlanAgent={selectsPlanAgent(selection.options ?? [])}
+          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+          onModelOptionsChange={(nextOptions) =>
+            saveModel(createModelSelection(selection.instanceId, selection.model, nextOptions))
+          }
+        />
+      ) : null}
+      {environmentId !== null && isTextGenerator ? (
+        <TextGeneratorTestButton
+          environmentId={environmentId}
+          instanceId={selection.instanceId}
+          model={selection.model}
+        />
+      ) : null}
+    </div>
+  );
+
   return (
     <SettingsRow
       serverScoped
@@ -1736,7 +1783,7 @@ function DedicatedTextGenerationModelRow({
       {...(id ? { id } : {})}
       title={title}
       description={
-        own === null
+        own === null && ownModelMode === undefined
           ? gt`${{ description }} Currently following the default model above.`
           : description
       }
@@ -1757,46 +1804,29 @@ function DedicatedTextGenerationModelRow({
           <span className="text-sm text-muted-foreground">
             <T>No text generation providers available.</T>
           </span>
+        ) : ownModelMode === undefined ? (
+          picker
         ) : (
           <div className="flex flex-wrap items-center justify-end gap-1.5">
-            <ProviderModelPicker
-              environmentId={environmentId}
-              activeInstanceId={selection.instanceId}
-              model={selection.model}
-              lockedProvider={null}
-              instanceEntries={instanceEntries}
-              modelOptionsByInstance={modelOptionsByInstance}
-              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              {...(mixed ? { triggerLabel: gt`Mixed` } : {})}
-              getModelDisabledReason={modelDisabledReason}
-              {...(onOpenProviderSetup ? { onOpenProviderSetup } : {})}
-              onInstanceModelChange={(instanceId, model) =>
-                saveModel(pickModelSelection(selection, instanceId, model))
+            <Select
+              value={own === null ? "own" : "dedicated"}
+              onValueChange={(value) =>
+                updateSettings({ [settingKey]: value === "dedicated" ? selection : null })
               }
-            />
-            {instanceEntry ? (
-              <TraitsPicker
-                provider={instanceEntry.driverKind}
-                models={instanceEntry.models}
-                model={selection.model}
-                modelOptions={selection.options ?? []}
-                allowPromptInjectedEffort={false}
-                includePlanAgent={selectsPlanAgent(selection.options ?? [])}
-                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                onModelOptionsChange={(nextOptions) =>
-                  saveModel(
-                    createModelSelection(selection.instanceId, selection.model, nextOptions),
-                  )
-                }
-              />
-            ) : null}
-            {environmentId !== null && isTextGenerator ? (
-              <TextGeneratorTestButton
-                environmentId={environmentId}
-                instanceId={selection.instanceId}
-                model={selection.model}
-              />
-            ) : null}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={title}>
+                <SelectValue>
+                  {(value: string | null) =>
+                    mixed ? gt`Mixed` : value === "own" ? ownModelMode.label : gt`A dedicated model`
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="own">{ownModelMode.label}</SelectItem>
+                <SelectItem value="dedicated">{gt`A dedicated model`}</SelectItem>
+              </SelectPopup>
+            </Select>
+            {own !== null ? picker : null}
           </div>
         )
       }
@@ -2161,7 +2191,7 @@ function PromptSuggestionsRow() {
       serverScoped
       {...setting("prompt-suggestions")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+      description={gt`Show a predicted next message in the empty composer after a turn. Tab uses it. Each prediction is one extra request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
       resetAction={
         mixed ||
         settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (
@@ -2295,6 +2325,7 @@ export function ThreadsSettingsPanel() {
       settings.sourceControlWriterModelSelection,
       settings.speechPostProcessingModelSelection,
       settings.plainLanguageTranslationModelSelection,
+      settings.promptSuggestionModelSelection,
     ],
   });
   const textGenerationProviders = textGenerationTargets.providers;
@@ -2774,6 +2805,30 @@ export function ThreadsSettingsPanel() {
             : {})}
         />
         <PromptSuggestionsRow />
+        <DedicatedTextGenerationModelRow
+          settingKey="promptSuggestionModelSelection"
+          id={setting("prompt-suggestion-model").id}
+          title={setting("prompt-suggestion-model").title}
+          description={gt`Antigravity, ZCode and Qwen Code have no prediction of their own, so T3 asks this model for your next message. A dedicated model predicts for every agent, Codex and Claude Code included.`}
+          resetAriaLabel={gt`Reset prompt suggestion model to each thread's own model`}
+          saveErrorTitle={gt`Prompt suggestion model not saved`}
+          environmentId={environmentId}
+          projectId={target?.projectId ?? null}
+          hasServerTargets={hasServerTargets}
+          textGenerationTargets={textGenerationTargets}
+          modelDisabledReason={textGenerationModelDisabledReason}
+          ownModelMode={{ label: gt`Each thread's own model` }}
+          {...(environmentId
+            ? {
+                onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
+                  void navigate({
+                    to: "/settings/providers",
+                    search: { environmentId, instanceId },
+                  });
+                },
+              }
+            : {})}
+        />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
         >

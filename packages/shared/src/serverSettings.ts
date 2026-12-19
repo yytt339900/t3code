@@ -651,6 +651,9 @@ export function applyServerSettingsPatch(
     ...(patch.plainLanguageTranslationModelSelection !== undefined
       ? { plainLanguageTranslationModelSelection: patch.plainLanguageTranslationModelSelection }
       : {}),
+    ...(patch.promptSuggestionModelSelection !== undefined
+      ? { promptSuggestionModelSelection: patch.promptSuggestionModelSelection }
+      : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }
       : {}),

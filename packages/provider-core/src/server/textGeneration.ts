@@ -131,6 +131,18 @@ export interface PlainLanguageTranslationResult {
   translation: string;
 }
 
+export interface PromptSuggestionGenerationInput {
+  cwd: string;
+  prompt: string;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+}
+
+export interface PromptSuggestionGenerationResult {
+  /** Empty when the model saw no clear next step. */
+  suggestion: string;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -139,6 +151,11 @@ export interface ProviderTextGeneration {
   readonly generatePlainLanguageTranslation: (
     input: PlainLanguageTranslationInput,
   ) => Effect.Effect<PlainLanguageTranslationResult, TextGenerationError>;
+
+  /** Left out by a provider that cannot predict a prompt. */
+  readonly generatePromptSuggestion?: (
+    input: PromptSuggestionGenerationInput,
+  ) => Effect.Effect<PromptSuggestionGenerationResult, TextGenerationError>;
 
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,

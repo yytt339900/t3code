@@ -75,6 +75,7 @@ const dependencies = Layer.mergeAll(
       generateReviewGuide: () => Effect.die("not used"),
       generateTranscriptionPostProcessing: () => Effect.die("not used"),
       generatePlainLanguageTranslation: () => Effect.die("not used"),
+      generatePromptSuggestion: () => Effect.die("not used"),
     }),
   ),
 );

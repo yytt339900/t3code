@@ -1116,6 +1116,17 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "prompt-suggestion-model",
+    title: msg("Suggest next prompt model"),
+    to: "/settings/threads",
+    scope: "environment",
+    searchTerms: [
+      msg(
+        "tab complete autocomplete completion predict next prompt message model provider dedicated own thread antigravity zcode qwen acp",
+      ),
+    ],
+  },
+  {
     id: "thread-title-instructions",
     title: msg("Thread title instructions"),
     to: "/settings/threads",

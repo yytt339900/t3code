@@ -2,7 +2,10 @@ import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/P
 
 // Accepting a suggestion inserts only text, so repeating this prompt drops its attachments.
 export function repeatsAttachmentPrompt(
-  turn: Pick<ProviderAdapterV2TurnInput, "message" | "inlineContextLength">,
+  turn: {
+    readonly message: Pick<ProviderAdapterV2TurnInput["message"], "attachments" | "text">;
+    readonly inlineContextLength?: number | undefined;
+  },
   suggestion: string,
 ): boolean {
   return (

@@ -391,6 +391,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         "generatePlainLanguageTranslation",
         nativeGeneration.generatePlainLanguageTranslation(value),
       ),
+    generatePromptSuggestion: (value) =>
+      protect("generatePromptSuggestion", nativeGeneration.generatePromptSuggestion(value)),
   };
   return {
     instanceId,

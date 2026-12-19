@@ -28,6 +28,7 @@ import {
   investigationUnsupported,
   timeoutResponse,
   PlainLanguageTranslationOutput,
+  PromptSuggestionOutput,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
@@ -405,6 +406,15 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generatePromptSuggestion: NonNullable<ProviderTextGeneration["generatePromptSuggestion"]> =
+    Effect.fn("MuseTextGeneration.generatePromptSuggestion")(function* (input) {
+      return yield* runMuseJson({
+        operation: "generatePromptSuggestion",
+        prompt: input.prompt,
+        outputSchema: PromptSuggestionOutput,
+        modelSelection: input.modelSelection,
+      });
+    });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -415,5 +425,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateReviewGuide,
     generateTranscriptionPostProcessing,
     generatePlainLanguageTranslation,
+    generatePromptSuggestion,
   } satisfies ProviderTextGeneration;
 });

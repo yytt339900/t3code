@@ -37,9 +37,17 @@ export type {
   TranscriptionPostProcessingResult,
   PlainLanguageTranslationInput,
   PlainLanguageTranslationResult,
+  PromptSuggestionGenerationInput,
+  PromptSuggestionGenerationResult,
 } from "@t3tools/provider-core/server/textGeneration";
 
-export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
+type TextGenerationService = ProviderTextGeneration & {
+  readonly generatePromptSuggestion: NonNullable<
+    ProviderTextGeneration["generatePromptSuggestion"]
+  >;
+};
+
+export class TextGeneration extends Context.Service<TextGeneration, TextGenerationService>()(
   "t3/textGeneration/TextGeneration",
 ) {}
 
@@ -50,7 +58,8 @@ type TextGenerationOp =
   | "generateThreadTitle"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing"
-  | "generatePlainLanguageTranslation";
+  | "generatePlainLanguageTranslation"
+  | "generatePromptSuggestion";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -228,6 +237,24 @@ export const make = Effect.gen(function* () {
           null,
           (service, modelSelection) =>
             service.generatePlainLanguageTranslation({ ...input, modelSelection }),
+        );
+      },
+    ),
+    generatePromptSuggestion: Effect.fn("TextGeneration.generatePromptSuggestion")(
+      function (input) {
+        return generate(
+          "generatePromptSuggestion",
+          input.modelSelection,
+          input.projectId,
+          (service, modelSelection) =>
+            service.generatePromptSuggestion?.({ ...input, modelSelection }) ??
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generatePromptSuggestion",
+                detail:
+                  "This provider cannot predict a prompt. Pick another prompt suggestion model in Settings → Threads.",
+              }),
+            ),
         );
       },
     ),
