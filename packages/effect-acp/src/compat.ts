@@ -396,7 +396,10 @@ export type RequestPermissionRequest = {
   readonly options: ReadonlyArray<V2.PermissionOption>;
   readonly _meta?: Meta;
 };
-export type RequestPermissionResponse = V2.RequestPermissionResponse;
+/** `answers` is Qwen Code's ask_user_question reply, keyed by question index. */
+export type RequestPermissionResponse = V2.RequestPermissionResponse & {
+  readonly answers?: { readonly [questionIndex: string]: string };
+};
 
 export interface ReadTextFileRequest {
   readonly sessionId: string;

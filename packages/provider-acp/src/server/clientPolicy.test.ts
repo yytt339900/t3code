@@ -406,8 +406,27 @@ describe("acpPermissionDisposition", () => {
       ],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
 
+    const qwenRequest = {
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "call-3",
+        title: "Ask user 1 question",
+        kind: "think",
+        _meta: {
+          toolName: "ask_user_question",
+          qwenInteractionKind: "user_question",
+          qwenQuestions: [],
+        },
+      },
+      options: [
+        { optionId: "proceed_once", name: "Submit", kind: "allow_once" },
+        { optionId: "cancel", name: "Cancel", kind: "reject_once" },
+      ],
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+
     assert.equal(acpPermissionDisposition(fullAccess, taggedRequest), "ask");
     assert.equal(acpPermissionDisposition(fullAccess, rawInputRequest), "ask");
+    assert.equal(acpPermissionDisposition(fullAccess, qwenRequest), "ask");
   });
 });
 

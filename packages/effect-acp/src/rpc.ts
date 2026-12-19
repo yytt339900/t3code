@@ -300,10 +300,16 @@ export const CompatAgentRpcs = RpcGroup.make(
   CompatSetSessionConfigOptionRpc,
 );
 
+// Qwen Code reads ask_user_question answers from `answers` beside the outcome.
+const RequestPermissionResponseWithAnswers = Schema.Struct({
+  ...AcpSchema.RequestPermissionResponse.fields,
+  answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+});
+
 const CompatRequestPermissionRpc = Rpc.make(CLIENT_METHODS.session_request_permission, {
   payload: Schema.Union([AcpSchema.RequestPermissionRequest, AcpSchemaV1.RequestPermissionRequest]),
   success: Schema.Union([
-    AcpSchema.RequestPermissionResponse,
+    RequestPermissionResponseWithAnswers,
     AcpSchemaV1.RequestPermissionResponse,
   ]),
   error: AcpSchema.Error,

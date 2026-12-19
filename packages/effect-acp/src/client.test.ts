@@ -48,6 +48,9 @@ const PermissionRequest = jsonRpcRequest(
   AcpSchema.RequestPermissionRequest,
 );
 const PermissionResponse = jsonRpcResponse(AcpSchema.RequestPermissionResponse);
+const QwenPermissionResponse = jsonRpcResponse(
+  Schema.Struct({ answers: Schema.Record(Schema.String, Schema.String) }),
+);
 const ErrorResponse = Schema.Struct({ id: Schema.String, error: Schema.Unknown });
 const DieResponse = Schema.Struct({
   id: Schema.String,
@@ -1023,6 +1026,46 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           { requestId: "permission-b", method: "session/request_permission" },
         ],
       );
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("keeps Qwen's ask_user_question answers on the permission reply", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const scope = yield* Scope.make();
+      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
+      yield* acp.handleRequestPermission(() =>
+        Effect.succeed({
+          outcome: { outcome: "selected", optionId: "proceed_once" },
+          answers: { "0": "Option A" },
+        } as const),
+      );
+      yield* Queue.offer(
+        input,
+        yield* encodeJsonl(PermissionRequest, {
+          jsonrpc: "2.0",
+          id: "question",
+          method: "session/request_permission",
+          params: {
+            sessionId: "session-1",
+            title: "Ask user 1 question",
+            subject: {
+              type: "tool_call" as const,
+              toolCall: { toolCallId: "ask-1", title: "Ask user 1 question" },
+            },
+            options: [
+              { optionId: "proceed_once", name: "Submit", kind: "allow_once" as const },
+              { optionId: "cancel", name: "Cancel", kind: "reject_once" as const },
+            ],
+          },
+          headers: [],
+        }),
+      );
+      const response = yield* Queue.take(output).pipe(
+        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(QwenPermissionResponse))),
+      );
+      assert.deepEqual(response.result.answers, { "0": "Option A" });
       yield* Scope.close(scope, Exit.void);
     }),
   );

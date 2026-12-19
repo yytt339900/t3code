@@ -1926,6 +1926,83 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("asks Qwen's ask_user_question in full access and returns typed answers", () =>
+    Effect.gen(function* () {
+      let reply: EffectAcpSchema.RequestPermissionResponse | undefined;
+      const questions = [
+        {
+          question: "Which approach?",
+          header: "Approach",
+          options: [
+            { label: "Probe", description: "Send one request" },
+            { label: "Revert", description: "Use the old model", recommended: true },
+          ],
+        },
+        {
+          question: "Which checks?",
+          header: "Checks",
+          multiSelect: true,
+          options: [
+            { label: "Lint", description: "Run lint" },
+            { label: "Tests", description: "Run tests" },
+          ],
+        },
+      ];
+      const reg = yield* openRegistryHarness({
+        settings: "qwen-code",
+        runtimeMode: "full-access",
+        continuationEnabled: false,
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: {},
+          }),
+          onPrompt: Effect.fn("qwenQuestion.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.toolCall("ask-1", {
+                title: "Ask user 2 questions",
+                kind: "think",
+                status: "pending",
+              }),
+            );
+            reply = yield* ctrl.requestPermission({
+              sessionId: ROOT,
+              toolCall: {
+                toolCallId: "ask-1",
+                title: "Ask user 2 questions",
+                kind: "think",
+                rawInput: { questions },
+                _meta: {
+                  toolName: "ask_user_question",
+                  qwenInteractionKind: "user_question",
+                  qwenQuestions: questions,
+                },
+              },
+              options: [
+                { optionId: "proceed_once", name: "Submit", kind: "allow_once" },
+                { optionId: "cancel", name: "Cancel", kind: "reject_once" },
+              ],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* reg.thread.startTurn("test prompt");
+      const req = yield* turn.awaitRequest();
+      assert.equal(req.kind, "user_input");
+      yield* turn.respond({
+        requestId: req.id,
+        answers: { "0": "Probe", "1": ["Lint", "Tests"] } as ProviderUserInputAnswers,
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(reply, {
+        outcome: { outcome: "selected", optionId: "proceed_once" },
+        answers: { "0": "Probe", "1": "Lint, Tests" },
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["error", "end_turn"] as const)(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>

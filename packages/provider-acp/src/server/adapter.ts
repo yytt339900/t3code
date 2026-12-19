@@ -622,7 +622,7 @@ export interface AcpAdapterV2Flavor {
   };
   readonly extractPermissionQuestion?: (request: EffectAcpSchema.RequestPermissionRequest) =>
     | {
-        readonly question: OrchestrationV2UserInputQuestion;
+        readonly questions: ReadonlyArray<OrchestrationV2UserInputQuestion>;
         readonly respond: (
           answers: ProviderUserInputAnswers,
         ) => EffectAcpSchema.RequestPermissionResponse | undefined;
@@ -9657,7 +9657,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         nativeMethod: "session/request_permission",
                         nativeRequestId: params.toolCall.toolCallId,
                         nativeSessionId: params.sessionId,
-                        questions: [permissionQuestion.question],
+                        questions: permissionQuestion.questions,
                       }),
                     ),
                   transportRequestId,

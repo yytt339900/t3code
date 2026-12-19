@@ -311,7 +311,9 @@ function isAcpAskUserPermissionRequest(request: EffectAcpSchema.RequestPermissio
   const requestMeta = unknownRecord(request._meta);
   if (
     unknownRecord(toolMeta?.claudeCode)?.toolName === "AskUserQuestion" ||
-    unknownRecord(requestMeta?.claudeCode)?.toolName === "AskUserQuestion"
+    unknownRecord(requestMeta?.claudeCode)?.toolName === "AskUserQuestion" ||
+    toolMeta?.qwenInteractionKind === "user_question" ||
+    toolMeta?.toolName === "ask_user_question"
   ) {
     return true;
   }
@@ -328,7 +330,8 @@ export function acpPermissionDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
-  // AskUserQuestion fallback encodes choices as allow_once; auto-approving would pick the first option.
+  // Question requests carry choices as allow_once options (Claude) or expect typed answers (Qwen);
+  // auto-approving would pick the first option or submit no answers.
   if (isAcpAskUserPermissionRequest(request)) {
     return "ask";
   }

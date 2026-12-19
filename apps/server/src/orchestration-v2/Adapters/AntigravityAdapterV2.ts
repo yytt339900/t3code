@@ -373,7 +373,7 @@ export function makeAntigravityAcpAdapterFlavor(
       const question = extractAntigravityUserInputQuestion(request);
       if (question === undefined) return undefined;
       return {
-        question,
+        questions: [question],
         respond: (answers) => makeAntigravityUserInputResponse(request, answers),
       };
     },
