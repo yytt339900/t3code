@@ -427,6 +427,57 @@ describe("acpPermissionDisposition", () => {
     assert.equal(acpPermissionDisposition(fullAccess, taggedRequest), "ask");
     assert.equal(acpPermissionDisposition(fullAccess, rawInputRequest), "ask");
     assert.equal(acpPermissionDisposition(fullAccess, qwenRequest), "ask");
+
+    const zcodeRequest = {
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "call-4_0",
+        name: "AskUserQuestion",
+        title: "Which approach should we take?",
+      },
+      options: [
+        { optionId: "Option A", name: "Option A", kind: "allow_once" },
+        { optionId: "__skip__", name: "Skip", kind: "reject_once" },
+      ],
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    assert.equal(acpPermissionDisposition(fullAccess, zcodeRequest), "ask");
+  });
+
+  it("never auto-approves leaving plan mode even in full-access mode", () => {
+    const fullAccess: AcpRuntimePolicy = {
+      runtimeMode: "full-access",
+      cwd: process.cwd(),
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    };
+    const planRequest = {
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "plan-1",
+        name: "ExitPlanMode",
+        title: "Exit plan mode",
+        rawInput: { plan: "1. Edit the file" },
+      },
+      options: [
+        { optionId: "approve", name: "Approve — exit plan mode", kind: "allow_once" },
+        { optionId: "reject", name: "Reject", kind: "reject_once" },
+      ],
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    const taggedPlanRequest = {
+      ...planRequest,
+      toolCall: {
+        toolCallId: "plan-2",
+        _meta: { claudeCode: { toolName: "ExitPlanMode" } },
+      },
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    const otherRequest = {
+      ...planRequest,
+      toolCall: { toolCallId: "other-1", name: "Bash", title: "Tool permission (Bash)" },
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+
+    assert.equal(acpPermissionDisposition(fullAccess, planRequest), "ask");
+    assert.equal(acpPermissionDisposition(fullAccess, taggedPlanRequest), "ask");
+    assert.equal(acpPermissionDisposition(fullAccess, otherRequest), "allow");
   });
 });
 

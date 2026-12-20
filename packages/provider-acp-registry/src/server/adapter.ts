@@ -10,6 +10,8 @@ import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
+import { extractAskUserQuestionPermission } from "./askUserQuestionAcp.ts";
+import { exitPlanModeApprovalPresentation } from "./exitPlanModeAcp.ts";
 import { extractQwenPermissionQuestion } from "./qwenAcp.ts";
 import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
 import {
@@ -280,7 +282,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     promptFailure: (cause) =>
       acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
     // Recognized by Qwen's own `_meta` marker, so local and forked Qwen builds get it too.
-    extractPermissionQuestion: extractQwenPermissionQuestion,
+    extractPermissionQuestion: (request) =>
+      extractQwenPermissionQuestion(request) ?? extractAskUserQuestionPermission(request),
+    approvalPresentation: exitPlanModeApprovalPresentation,
     ...(isDroid
       ? { extractElicitationForm: extractDroidElicitationForm }
       : isOmp

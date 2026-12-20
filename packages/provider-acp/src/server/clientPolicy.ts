@@ -306,12 +306,18 @@ function isAcpMutationKind(toolKind: string): boolean {
   return toolKind === "edit" || toolKind === "delete" || toolKind === "move";
 }
 
+function acpPermissionToolName(request: EffectAcpSchema.RequestPermissionRequest, name: string) {
+  return (
+    request.toolCall.name === name ||
+    unknownRecord(unknownRecord(request.toolCall._meta)?.claudeCode)?.toolName === name ||
+    unknownRecord(unknownRecord(request._meta)?.claudeCode)?.toolName === name
+  );
+}
+
 function isAcpAskUserPermissionRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const toolMeta = unknownRecord(request.toolCall._meta);
-  const requestMeta = unknownRecord(request._meta);
   if (
-    unknownRecord(toolMeta?.claudeCode)?.toolName === "AskUserQuestion" ||
-    unknownRecord(requestMeta?.claudeCode)?.toolName === "AskUserQuestion" ||
+    acpPermissionToolName(request, "AskUserQuestion") ||
     toolMeta?.qwenInteractionKind === "user_question" ||
     toolMeta?.toolName === "ask_user_question"
   ) {
@@ -333,6 +339,10 @@ export function acpPermissionDisposition(
   // Question requests carry choices as allow_once options (Claude) or expect typed answers (Qwen);
   // auto-approving would pick the first option or submit no answers.
   if (isAcpAskUserPermissionRequest(request)) {
+    return "ask";
+  }
+  // Leaving plan mode has no tool kind, so full access would approve it as an ordinary "other" call.
+  if (acpPermissionToolName(request, "ExitPlanMode")) {
     return "ask";
   }
   return acpOperationDisposition(runtimePolicy, {

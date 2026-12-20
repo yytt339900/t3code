@@ -2003,6 +2003,101 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("asks ZCode's AskUserQuestion in full access and lets the user pick option 2", () =>
+    Effect.gen(function* () {
+      let reply: EffectAcpSchema.RequestPermissionResponse | undefined;
+      const reg = yield* openRegistryHarness({
+        settings: "glm-acp-agent",
+        runtimeMode: "full-access",
+        continuationEnabled: false,
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: {},
+          }),
+          onPrompt: Effect.fn("zcodeQuestion.onPrompt")(function* (_p, _o, ctrl) {
+            reply = yield* ctrl.requestPermission({
+              sessionId: ROOT,
+              toolCall: {
+                toolCallId: "ask-1_0",
+                name: "AskUserQuestion",
+                title: "Which approach?",
+                rawInput: {
+                  questions: [
+                    {
+                      question: "Which approach?",
+                      header: "Approach",
+                      multiSelect: false,
+                      options: [
+                        { label: "Probe", description: "Send one request" },
+                        { label: "Revert", description: "Use the old model" },
+                      ],
+                    },
+                  ],
+                },
+              },
+              options: [
+                { optionId: "Probe", name: "Probe", kind: "allow_once" },
+                { optionId: "Revert", name: "Revert", kind: "allow_once" },
+                { optionId: "__skip__", name: "Skip", kind: "reject_once" },
+              ],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* reg.thread.startTurn("test prompt");
+      const req = yield* turn.awaitRequest();
+      assert.equal(req.kind, "user_input");
+      yield* turn.respond({
+        requestId: req.id,
+        answers: { "0": "Revert" } as ProviderUserInputAnswers,
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(reply, { outcome: { outcome: "selected", optionId: "Revert" } });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("asks before ZCode leaves plan mode in full access and shows the plan", () =>
+    Effect.gen(function* () {
+      let reply: EffectAcpSchema.RequestPermissionResponse | undefined;
+      const reg = yield* openRegistryHarness({
+        settings: "glm-acp-agent",
+        runtimeMode: "full-access",
+        continuationEnabled: false,
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: {},
+          }),
+          onPrompt: Effect.fn("zcodePlan.onPrompt")(function* (_p, _o, ctrl) {
+            reply = yield* ctrl.requestPermission({
+              sessionId: ROOT,
+              toolCall: {
+                toolCallId: "plan-1",
+                name: "ExitPlanMode",
+                title: "Exit plan mode",
+                rawInput: { plan: "1. Edit the file" },
+                content: [{ type: "content", content: { type: "text", text: "1. Edit the file" } }],
+              },
+              options: [
+                { optionId: "approve", name: "Approve — exit plan mode", kind: "allow_once" },
+                { optionId: "reject", name: "Reject", kind: "reject_once" },
+              ],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* reg.thread.startTurn("test prompt");
+      const req = yield* turn.awaitRequest();
+      assert.notEqual(req.kind, "user_input");
+      yield* turn.respond({ requestId: req.id, decision: "accept" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(reply, { outcome: { outcome: "selected", optionId: "approve" } });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["error", "end_turn"] as const)(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>
