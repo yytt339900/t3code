@@ -11,6 +11,7 @@ import {
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
+  officialAcpRegistryIconUrlForAgentId,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
   type ServerProviderUsageLimits,
@@ -359,6 +360,37 @@ const HTTP_FALLBACK_DRIVER = ProviderDriverKind.make("http");
 const ZCODE_DRIVER = ProviderDriverKind.make("zcode");
 const QWEN_DRIVER = ProviderDriverKind.make("qwen");
 
+/** ZCode and Qwen Code run as `acpRegistry` instances, so only an instance's names and icon say which agent it is. */
+export function acpAgentBrand(names: {
+  readonly id?: string | undefined;
+  readonly instanceId?: string | undefined;
+  readonly displayName?: string | undefined;
+  readonly iconUrl?: string | undefined;
+}): "zcode" | "qwen" | null {
+  const id = names.id?.trim().toLowerCase() ?? "";
+  const instanceId = names.instanceId?.toLowerCase() ?? "";
+  const displayName = names.displayName?.trim() ?? "";
+  if (
+    id === "zcode" ||
+    /\bzcode\b/.test(instanceId) ||
+    /^zcode\b/i.test(displayName) ||
+    (names.iconUrl !== undefined &&
+      names.iconUrl === officialAcpRegistryIconUrlForAgentId("glm-acp-agent"))
+  ) {
+    return "zcode";
+  }
+  if (
+    id === "qwen" ||
+    /\bqwen\b/.test(instanceId) ||
+    /^qwen\b/i.test(displayName) ||
+    (names.iconUrl !== undefined &&
+      names.iconUrl === officialAcpRegistryIconUrlForAgentId("qwen-code"))
+  ) {
+    return "qwen";
+  }
+  return null;
+}
+
 export function httpQuotaAccountDriver(
   account: HttpQuotaAccount,
   providers: readonly ServerProvider[] = [],
@@ -367,15 +399,12 @@ export function httpQuotaAccountDriver(
     ? providers.find((provider) => provider.instanceId === account.providerInstanceId)
     : undefined;
   if (linked && linked.driver !== "acpRegistry") return linked.driver;
-  const id = account.id.trim().toLowerCase();
-  const instanceId = account.providerInstanceId?.toLowerCase() ?? "";
-  const linkedName = linked?.displayName?.trim() ?? "";
-  if (id === "zcode" || /\bzcode\b/.test(instanceId) || /^zcode\b/i.test(linkedName)) {
-    return ZCODE_DRIVER;
-  }
-  if (id === "qwen" || /\bqwen\b/.test(instanceId) || /^qwen\b/i.test(linkedName)) {
-    return QWEN_DRIVER;
-  }
+  const brand = acpAgentBrand({
+    id: account.id,
+    instanceId: account.providerInstanceId,
+    displayName: linked?.displayName,
+  });
+  if (brand !== null) return brand === "zcode" ? ZCODE_DRIVER : QWEN_DRIVER;
   return linked?.driver ?? HTTP_FALLBACK_DRIVER;
 }
 

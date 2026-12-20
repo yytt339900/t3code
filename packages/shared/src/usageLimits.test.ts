@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  officialAcpRegistryIconUrlForAgentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -10,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  acpAgentBrand,
   collectHttpQuotaPools,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
@@ -1473,5 +1475,33 @@ describe("collectHttpQuotaPools", () => {
       },
     });
     expect(collectLimitNotices(presentations)).toEqual([]);
+  });
+});
+
+describe("acpAgentBrand", () => {
+  it("tells ZCode and Qwen Code apart from other ACP agents by name or registry icon", () => {
+    expect(acpAgentBrand({ instanceId: "zcode-2", displayName: "My GLM agent" })).toBe("zcode");
+    expect(acpAgentBrand({ instanceId: "acp_1", displayName: "Qwen Code (work)" })).toBe("qwen");
+    expect(
+      acpAgentBrand({
+        instanceId: "acp_3",
+        displayName: "Coder",
+        iconUrl: officialAcpRegistryIconUrlForAgentId("glm-acp-agent") ?? undefined,
+      }),
+    ).toBe("zcode");
+    expect(
+      acpAgentBrand({
+        instanceId: "acp_4",
+        displayName: "Coder",
+        iconUrl: officialAcpRegistryIconUrlForAgentId("qwen-code") ?? undefined,
+      }),
+    ).toBe("qwen");
+    expect(
+      acpAgentBrand({
+        instanceId: "acp_5",
+        displayName: "Kimi",
+        iconUrl: officialAcpRegistryIconUrlForAgentId("kimi") ?? undefined,
+      }),
+    ).toBeNull();
   });
 });

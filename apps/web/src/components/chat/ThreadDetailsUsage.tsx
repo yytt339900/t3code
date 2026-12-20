@@ -4,9 +4,11 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
+  type ServerSettings,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
+  acpAgentBrand,
   type LimitPace,
   type LimitPoolMember,
   type LimitPoolWindow,
@@ -16,6 +18,7 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { accountPoolKey } from "@t3tools/shared/accountPool";
+import { acpAgentUsageProvider } from "@t3tools/shared/acpAgentUsage";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
@@ -28,6 +31,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import {
   useClientSettings,
   useEnvironmentAccountPoolSettings,
+  useEnvironmentSettings,
   usePrimarySettings,
 } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -42,6 +46,7 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { UsageProviderIcon } from "../usage/UsageProviderIcon";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -56,6 +61,22 @@ import {
   threadLimitLabel,
   threadPoolLimitLabel,
 } from "./ThreadDetailsUsage.logic";
+
+/** ZCode and Qwen Code have their own artwork; any other agent keeps its driver's icon. */
+const driverBrand = (driver: string | undefined) =>
+  driver === "zcode" || driver === "qwen" ? driver : null;
+const brandOf = (
+  provider: ServerProvider | undefined,
+  instances: ServerSettings["providerInstances"],
+) =>
+  provider?.driver === "acpRegistry"
+    ? (acpAgentUsageProvider(instances[provider.instanceId]?.config) ??
+      acpAgentBrand({
+        instanceId: provider.instanceId,
+        displayName: provider.displayName,
+        iconUrl: provider.iconUrl,
+      }))
+    : driverBrand(provider?.driver);
 
 const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
 const isLegacyCollapsed = Schema.is(LegacyCollapsedLimitGroups);
@@ -109,6 +130,7 @@ export function ThreadDetailsUsage({
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const { accountPoolEnabled, accountPoolPinnedInstances } =
     useEnvironmentAccountPoolSettings(environmentId);
+  const instances = useEnvironmentSettings(environmentId, (settings) => settings.providerInstances);
   const poolKey = accountPoolEnabled && provider ? accountPoolKey(provider) : null;
   const poolPeers = poolKey
     ? providers.filter(
@@ -143,12 +165,17 @@ export function ThreadDetailsUsage({
       accountLabel: activeAccountLabel,
       http: false,
       driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
+      brand:
+        "members" in window
+          ? driverBrand(window.members[0]?.account.driver)
+          : brandOf(provider, instances),
     })),
     ...quotas.map((quota) => ({
       ...quota,
       accountLabel: activeAccountLabel ?? quota.accountLabel,
       http: true,
       driver: provider?.driver,
+      brand: brandOf(provider, instances),
     })),
     // Other accounts in this thread's account pool, which it can switch to.
     ...poolPeers.flatMap((peer) => {
@@ -173,18 +200,22 @@ export function ThreadDetailsUsage({
           accountLabel,
           http: false,
           driver: peer.driver,
+          brand: brandOf(peer, instances),
         })),
         ...resolveThreadHttpQuotas(peer.instanceId, sources).map((quota) => ({
           ...quota,
           accountLabel,
           http: true,
           driver: peer.driver,
+          brand: brandOf(peer, instances),
         })),
       ];
     }),
   ];
   const groups = Object.entries(
-    groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
+    groupBy(rows, ({ driver, brand, accountLabel }) =>
+      JSON.stringify([driver, brand, accountLabel]),
+    ),
   ).map(([key, group]) => {
     const limits = group.map(({ key, window, http }) => ({
       key,
@@ -245,7 +276,7 @@ export function ThreadDetailsUsage({
           />
         ) : null}
         {groups.map(({ key, group, limits, weeklyLimits }) => {
-          const { driver, accountLabel, window: first } = group[0];
+          const { driver, brand, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
             (poolPeers.length === 0 &&
@@ -271,7 +302,9 @@ export function ThreadDetailsUsage({
               className="col-span-3 min-w-0"
             >
               <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
-                {driver ? (
+                {brand ? (
+                  <UsageProviderIcon provider={brand} className="size-4" />
+                ) : driver ? (
                   <ProviderInstanceIcon
                     driverKind={driver}
                     displayName={label}
