@@ -181,6 +181,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         tag: ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
         idleTtlMs: 0,
       }),
+      requestPromptSuggestion: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:orchestration-v2:request-prompt-suggestion",
+        tag: ORCHESTRATION_V2_WS_METHODS.requestPromptSuggestion,
+      }),
     },
     turnDiff: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:turn-diff",

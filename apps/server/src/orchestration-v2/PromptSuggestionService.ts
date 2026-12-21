@@ -3,15 +3,23 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2PromptSuggestion,
   type OrchestrationV2Run,
+  type OrchestrationV2RunStatus,
   type RunId,
+  TextGenerationError,
   type ThreadId,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -45,6 +53,24 @@ const MAX_TRANSCRIPT_MESSAGE_CHARS = 1_500;
 const MAX_SUGGESTION_CHARS = 200;
 /** One entry per thread that completed a run; a restart loses them. */
 const MAX_SAMPLED_THREADS = 256;
+/** Enough to look past queued messages that never ran. */
+const MAX_REQUEST_RUNS = 16;
+const SETTLED_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+const isTextGenerationError = Schema.is(TextGenerationError);
+const requestError = (detail: string, cause?: unknown) =>
+  new TextGenerationError({ operation: "generatePromptSuggestion", detail, cause });
+
+const PREDICT_INSTRUCTION =
+  "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools.";
+const WHEN_UNCLEAR = {
+  skip: "If there is no clear next step, reply with nothing.",
+  guess: "The user asked for this suggestion, so always reply with your best guess.",
+} as const;
 
 /** A long reply keeps its end, where it says what is left to do; a long request keeps its start. */
 const clip = (text: string, keepEnd: boolean) => {
@@ -63,7 +89,10 @@ const userWords = (message: TranscriptMessage) =>
   message.workflowScript !== true;
 
 /** The request to a model that cannot see the thread, or null when the thread holds no exchange. */
-function buildPromptSuggestionPrompt(messages: ReadonlyArray<TranscriptMessage>): string | null {
+function buildPromptSuggestionPrompt(
+  messages: ReadonlyArray<TranscriptMessage>,
+  whenUnclear: keyof typeof WHEN_UNCLEAR,
+): string | null {
   const transcript = messages
     .filter(
       (message) => userWords(message) || (message.role === "assistant" && !message.notification),
@@ -73,7 +102,7 @@ function buildPromptSuggestionPrompt(messages: ReadonlyArray<TranscriptMessage>)
     return null;
   }
   return [
-    "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing.",
+    `${PREDICT_INSTRUCTION} ${WHEN_UNCLEAR[whenUnclear]}`,
     "",
     "<conversation>",
     ...transcript.map(
@@ -129,7 +158,7 @@ export function resolvePromptSuggestionRequest(
         const prompt =
           input.dedicated === null && predictsOwn
             ? null
-            : buildPromptSuggestionPrompt(input.recentMessages);
+            : buildPromptSuggestionPrompt(input.recentMessages, "skip");
         if (prompt !== null) {
           return {
             prompt,
@@ -148,6 +177,19 @@ export function resolvePromptSuggestionRequest(
   return null;
 }
 
+export class PromptSuggestionService extends Context.Service<
+  PromptSuggestionService,
+  {
+    readonly start: (
+      events: Orchestrator.OrchestratorV2Shape["streamDomainEvents"],
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    /** Predicts now, whatever the agent; null when the model offers nothing usable. */
+    readonly request: (
+      threadId: ThreadId,
+    ) => Effect.Effect<OrchestrationV2PromptSuggestion, TextGenerationError>;
+  }
+>()("t3/orchestration-v2/PromptSuggestionService") {}
+
 export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -158,16 +200,76 @@ export const make = Effect.gen(function* () {
   // Each prediction starts a hidden agent, so threads that complete together take turns.
   const slots = yield* Semaphore.make(2);
 
+  const recentMessages = (threadId: ThreadId) =>
+    projections
+      .getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user", "assistant"],
+        recentMessageLimit: MAX_TRANSCRIPT_MESSAGES,
+      })
+      .pipe(Effect.map(({ messages }) => messages));
+
+  const generate = Effect.fn("PromptSuggestionService.generate")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    request: { readonly modelSelection: ModelSelection; readonly prompt: string },
+    sentMessage: TranscriptMessage | undefined,
+  ) {
+    // An empty directory: the thread is all the model needs, and it must not touch the checkout.
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-prompt-suggestion-" });
+    const generated = yield* textGeneration.generatePromptSuggestion({ cwd, ...request });
+    const text = normalizePromptSuggestion(generated.suggestion);
+    // Accepting a suggestion inserts only text, so one that repeats this message drops its attachments.
+    if (
+      text.length === 0 ||
+      (sentMessage !== undefined && repeatsAttachmentPrompt({ message: sentMessage }, text))
+    ) {
+      return null;
+    }
+    const suggestion = { runId, text };
+    yield* suggestions.set(threadId, suggestion);
+    return suggestion;
+  }, Effect.scoped);
+
+  const request = Effect.fn("PromptSuggestionService.request")(
+    function* (threadId: ThreadId) {
+      const thread = yield* projections.findThread(threadId);
+      if (thread === null || thread.deletedAt !== null) {
+        return yield* requestError("This thread no longer exists.");
+      }
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+        latestRunLimit: MAX_REQUEST_RUNS,
+      });
+      const run = latestExecutedRun(runs);
+      if (run === null || !SETTLED_RUN_STATUSES.has(run.status)) {
+        return yield* requestError("Wait for the current turn to finish.");
+      }
+      const prompt = buildPromptSuggestionPrompt(yield* recentMessages(threadId), "guess");
+      if (prompt === null) {
+        return yield* requestError("This thread has no reply to suggest from yet.");
+      }
+      const { messages: sent } = yield* projections.getThreadRecords(threadId, ["messages"], {
+        messageIds: [run.userMessageId],
+      });
+      const { promptSuggestionModelSelection } = yield* settings.getSettings;
+      const modelSelection =
+        promptSuggestionModelSelection ??
+        createModelSelection(run.modelSelection.instanceId, run.modelSelection.model);
+      return yield* generate(threadId, run.id, { prompt, modelSelection }, sent[0]);
+    },
+    Effect.mapError((cause) =>
+      isTextGenerationError(cause)
+        ? cause
+        : requestError("Could not suggest a next prompt.", cause),
+    ),
+  );
+
   const sample = Effect.fn("PromptSuggestionService.sample")(
     function* (threadId: ThreadId, runId: RunId) {
       const current = yield* settings.getSettings;
       const thread = yield* projections.findThread(threadId);
-      const [{ runs }, { messages: recent }] = yield* Effect.all([
+      const [{ runs }, recent] = yield* Effect.all([
         projections.getThreadRecords(threadId, ["runs"], { latestRunLimit: 1 }),
-        projections.getThreadRecords(threadId, ["messages"], {
-          messageRoles: ["user", "assistant"],
-          recentMessageLimit: MAX_TRANSCRIPT_MESSAGES,
-        }),
+        recentMessages(threadId),
       ]);
       const [run] = runs;
       const { messages: sent } =
@@ -189,26 +291,10 @@ export const make = Effect.gen(function* () {
         driver: providers.find((provider) => provider.instanceId === thread?.providerInstanceId)
           ?.driver,
       });
-      if (request === null || sentMessage === undefined) return;
-      // An empty directory: the thread is all the model needs, and it must not touch the checkout.
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-prompt-suggestion-" });
-      const generated = yield* textGeneration.generatePromptSuggestion({
-        cwd,
-        prompt: request.prompt,
-        modelSelection: request.modelSelection,
-      });
-      const suggestion = normalizePromptSuggestion(generated.suggestion);
-      // Accepting a suggestion inserts only text, so one that repeats this message drops its attachments.
-      if (
-        suggestion.length === 0 ||
-        repeatsAttachmentPrompt({ message: sentMessage }, suggestion)
-      ) {
-        return;
-      }
-      yield* suggestions.set(threadId, { runId, text: suggestion });
+      if (request === null) return;
+      yield* generate(threadId, runId, request, sentMessage);
     },
     Semaphore.withPermit(slots),
-    Effect.scoped,
     Effect.catchCauseIf(
       (cause) => !Cause.hasInterruptsOnly(cause),
       (cause) => Effect.logDebug("prompt suggestion skipped", { cause }),
@@ -242,5 +328,7 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
-  return { start };
+  return PromptSuggestionService.of({ start, request });
 });
+
+export const layer = Layer.effect(PromptSuggestionService, make);

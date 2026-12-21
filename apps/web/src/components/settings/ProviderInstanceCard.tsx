@@ -1591,7 +1591,8 @@ export function ProviderInstanceCard({
             <p className="mb-3 text-xs text-muted-foreground">
               <T>
                 Model preferences and custom models are saved on the selected environment and shared
-                across connected devices.
+                across connected devices. Hidden models and order also apply to every other account
+                of this provider.
               </T>
             </p>
             <ProviderModelsSection

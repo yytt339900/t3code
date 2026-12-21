@@ -724,18 +724,20 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
-const layerPromptSuggestionWorker = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const orchestrator = yield* OrchestratorV2;
-    const service = yield* PromptSuggestionService.make;
-    yield* service.start(orchestrator.streamDomainEvents);
-  }),
-).pipe(
+const layerPromptSuggestions = PromptSuggestionService.layer.pipe(
   // The same layer object the session manager merges, so one build shares one store.
   Layer.provide(PromptSuggestions.layer),
   Layer.provide(ProjectionStoreV2.layer),
   Layer.provide(TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry))),
 );
+
+const layerPromptSuggestionWorker = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrator = yield* OrchestratorV2;
+    const service = yield* PromptSuggestionService.PromptSuggestionService;
+    yield* service.start(orchestrator.streamDomainEvents);
+  }),
+).pipe(Layer.provideMerge(layerPromptSuggestions));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {

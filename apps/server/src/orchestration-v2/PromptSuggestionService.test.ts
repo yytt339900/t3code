@@ -229,3 +229,59 @@ it.effect("a completed run is predicted once and stored for that run", () =>
     }).pipe(Effect.provide(dependencies));
   }),
 );
+
+it.effect("a request predicts for a stopped Codex run even when the automatic one would not", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread-codex");
+    const codex = ProviderInstanceId.make("codex");
+    let status = "running";
+    const prompts: Array<string> = [];
+    // oxlint-disable t3code/no-mock-soup-in-tests -- server.ts builds this service beside the orchestrator, outside the story graph.
+    const dependencies = Layer.mergeAll(
+      PromptSuggestions.layer,
+      Layer.mock(ServerSettings.ServerSettingsService)({
+        getSettings: Effect.succeed({ promptSuggestionModelSelection: null } as never),
+      }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      NodeFileSystem.layer,
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        findThread: () => Effect.succeed(rootThread as unknown as OrchestrationV2AppThread),
+        getThreadRecords: (_threadId, fields, filter) =>
+          Effect.succeed(
+            ((fields as ReadonlyArray<string>).includes("runs")
+              ? {
+                  runs: [
+                    {
+                      id: runId,
+                      ordinal: 1,
+                      status,
+                      startedAt: "2026-01-01T00:00:00.000Z",
+                      userMessageId: "message-user",
+                      modelSelection: { instanceId: codex, model: "luna" },
+                    },
+                  ],
+                }
+              : { messages: filter?.messageIds ? [asked] : exchange }) as never,
+          ),
+      }),
+      Layer.mock(TextGeneration.TextGeneration)({
+        generatePromptSuggestion: ({ prompt }) => {
+          prompts.push(prompt);
+          return Effect.succeed({ suggestion: "Run the tests" });
+        },
+      }),
+    );
+    // oxlint-enable t3code/no-mock-soup-in-tests
+    yield* Effect.gen(function* () {
+      const service = yield* PromptSuggestionService.make;
+      const refused = yield* Effect.flip(service.request(threadId));
+      assert.equal(refused.detail, "Wait for the current turn to finish.");
+      status = "interrupted";
+      assert.deepEqual(yield* service.request(threadId), { runId, text: "Run the tests" });
+      assert.lengthOf(prompts, 1);
+      const suggestions = yield* PromptSuggestions.PromptSuggestions;
+      const [stored] = yield* suggestions.changes(threadId).pipe(Stream.take(1), Stream.runCollect);
+      assert.deepEqual(stored, { runId, text: "Run the tests" });
+    }).pipe(Effect.provide(dependencies));
+  }),
+);

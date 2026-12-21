@@ -364,6 +364,7 @@ import {
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
+import { PromptSuggestionButton } from "./PromptSuggestionButton";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
@@ -3024,15 +3025,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
 
   // Escape dismisses the suggestion so Tab moves focus again.
-  const { suggestion: promptSuggestion, dismiss: dismissPromptSuggestion } = usePromptSuggestion(
-    environmentId,
-    activeThread,
-    activeThreadRuns,
-  );
+  const {
+    suggestion: promptSuggestion,
+    dismiss: dismissPromptSuggestion,
+    canRequest: canRequestPromptSuggestion,
+    requesting: requestingPromptSuggestion,
+    request: requestPromptSuggestion,
+  } = usePromptSuggestion(environmentId, activeThread, activeThreadRuns);
   // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
   // Offered only where the default placeholder would show, so it never hides a pending question.
-  const offeredPromptSuggestion =
+  const promptSuggestionFits =
     phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
@@ -3041,9 +3044,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isComposerApprovalState &&
     !activePendingProgress &&
     !projectSelectionRequired &&
-    !showProviderUnavailable
-      ? promptSuggestion
-      : null;
+    !showProviderUnavailable;
+  const offeredPromptSuggestion = promptSuggestionFits ? promptSuggestion : null;
+  const promptSuggestionRequestDisabled = !promptSuggestionFits || prompt.length > 0;
+  const suggestPrompt = useStableCallback(async () => {
+    const outcome = await requestPromptSuggestion();
+    if (outcome?.status === "suggested") scheduleComposerFocus();
+    if (outcome?.status === "empty") {
+      toastManager.add({ type: "info", title: gt`No suggestion for this thread` });
+    }
+    if (outcome?.status === "failed") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't suggest a next prompt`,
+        description: outcome.error,
+      });
+    }
+  });
 
   const canRecallPromptHistory = useStableCallback(
     (targetKey: string, edge: "start" | "end") =>
@@ -4954,7 +4971,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {composerAttachButton || canRequestPromptSuggestion ? (
+                  <div className="me-2 flex shrink-0 items-center gap-0.5">
+                    {composerAttachButton}
+                    {canRequestPromptSuggestion ? (
+                      <PromptSuggestionButton
+                        requesting={requestingPromptSuggestion}
+                        disabled={promptSuggestionRequestDisabled}
+                        onRequest={suggestPrompt}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"

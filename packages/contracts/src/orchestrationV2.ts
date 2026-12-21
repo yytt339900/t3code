@@ -4367,6 +4367,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   subscribeThread: "orchestration.subscribeThread",
   subscribeCommandOutput: "orchestration.subscribeCommandOutput",
   subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
+  requestPromptSuggestion: "orchestration.requestPromptSuggestion",
 } as const;
 
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
@@ -4397,6 +4398,10 @@ export class OrchestrationV2CommandOutputError extends Schema.TaggedError<Orches
 ) {}
 
 export const OrchestrationV2SubscribePromptSuggestionInput = Schema.Struct({
+  threadId: ThreadId,
+});
+
+export const OrchestrationV2RequestPromptSuggestionInput = Schema.Struct({
   threadId: ThreadId,
 });
 
@@ -5240,6 +5245,10 @@ export const OrchestrationV2RpcSchemas = {
   },
   subscribePromptSuggestion: {
     input: OrchestrationV2SubscribePromptSuggestionInput,
+    output: OrchestrationV2PromptSuggestion,
+  },
+  requestPromptSuggestion: {
+    input: OrchestrationV2RequestPromptSuggestionInput,
     output: OrchestrationV2PromptSuggestion,
   },
 } as const;

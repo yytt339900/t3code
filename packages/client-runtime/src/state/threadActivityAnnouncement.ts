@@ -182,10 +182,10 @@ export function nextThreadAnnouncement(
 }
 
 /**
- * The suggestion while the run that produced it is the thread's latest completed run. A message
- * promoted to Steer leaves its queued run cancelled before it started, still the latest run, so
- * the comparison skips to the last run that ran. Detail can lag the shell, so it skips only once
- * the runs include that cancelled run.
+ * The suggestion while the run it follows is the thread's latest and has ended. A message promoted
+ * to Steer leaves its queued run cancelled before it started, still the latest run, so the
+ * comparison skips to the last run that ran. Detail can lag the shell, so it skips only once the
+ * runs include that cancelled run.
  */
 export function offeredPromptSuggestion<Suggestion extends { readonly runId: RunId }>(
   suggestion: Suggestion | null | undefined,
@@ -205,7 +205,7 @@ export function offeredPromptSuggestion<Suggestion extends { readonly runId: Run
   return suggestion &&
     !skippedUnseenRun &&
     run?.runId === suggestion.runId &&
-    run.status === "completed"
+    runOutcomeText(run.status) !== null
     ? suggestion
     : null;
 }

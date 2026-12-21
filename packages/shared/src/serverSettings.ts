@@ -410,6 +410,64 @@ export function setProjectMcpServer(
   };
 }
 
+type ProviderInstances = ServerSettings["providerInstances"];
+
+/**
+ * Accounts of one agent list the same models. `acpRegistry` hosts unrelated agents, so only
+ * instances of the same registry agent match; a local command has no identity and stands alone.
+ */
+function modelListKey(instances: ProviderInstances, instanceId: ProviderInstanceId): string {
+  const instance = instances[instanceId];
+  // A built-in default is absent until edited, and its id is its driver's name.
+  if (instance === undefined || instance.driver !== "acpRegistry") {
+    return instance?.driver ?? instanceId;
+  }
+  const config = Predicate.isObject(instance.config)
+    ? (instance.config as Record<string, unknown>)
+    : {};
+  return config.source !== "local" && typeof config.agentId === "string" && config.agentId !== ""
+    ? `acpRegistry:agent:${config.agentId}`
+    : `acpRegistry:instance:${instanceId}`;
+}
+
+/** The instance and every other account of the same agent, which share hidden models and order. */
+function modelListPeers(
+  instances: ProviderInstances,
+  instanceId: ProviderInstanceId,
+): ReadonlyArray<ProviderInstanceId> {
+  const key = modelListKey(instances, instanceId);
+  const ids = new Set(Object.keys(instances).map((id) => ProviderInstanceId.make(id)));
+  const driver = instances[instanceId]?.driver;
+  if (driver !== undefined) ids.add(defaultInstanceIdForDriver(driver));
+  ids.delete(instanceId);
+  return [instanceId, ...[...ids].filter((id) => modelListKey(instances, id) === key)];
+}
+
+/** Gives each instance added since `previous` the hidden models and order of its agent's others. */
+export function inheritModelPreferences(
+  previous: ServerSettings,
+  next: ServerSettings,
+): ServerSettings {
+  if (next.providerInstances === previous.providerInstances) return next;
+  const preferences = next.providerModelPreferences;
+  if (preferences === null) return next;
+  const inherited = { ...preferences };
+  let changed = false;
+  for (const id of Object.keys(next.providerInstances)) {
+    if (Object.hasOwn(previous.providerInstances, id)) continue;
+    const instanceId = ProviderInstanceId.make(id);
+    // A built-in default already had its own list before its first edit added the entry.
+    if (next.providerInstances[instanceId]?.driver === id) continue;
+    const source = modelListPeers(next.providerInstances, instanceId).find(
+      (peer) => peer !== instanceId && Object.hasOwn(preferences, peer),
+    );
+    if (source === undefined) continue;
+    inherited[instanceId] = preferences[source]!;
+    changed = true;
+  }
+  return changed ? { ...next, providerModelPreferences: inherited } : next;
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -503,34 +561,36 @@ export function applyServerSettingsPatch(
     current.providerModelPreferences ??
     migrateModelPreferences?.providerModelPreferences ??
     null;
+  const providerInstances = patch.providerInstances ?? current.providerInstances;
   let nextModelPreferences = initialModelPreferences;
   if (setModelsHidden?.length) {
     const updated = { ...initialModelPreferences };
+    const peersByProvider = new Map<ProviderInstanceId, ReadonlyArray<ProviderInstanceId>>();
     for (const change of setModelsHidden) {
-      const preferences = (Object.hasOwn(updated, change.provider)
-        ? updated[change.provider]
-        : undefined) ?? {
-        hiddenModels: [],
-        modelOrder: [],
-      };
-      const hiddenModels = preferences.hiddenModels.filter((model) => model !== change.model);
-      if (change.hidden) hiddenModels.push(change.model);
-      updated[change.provider] = { ...preferences, hiddenModels };
+      const peers =
+        peersByProvider.get(change.provider) ?? modelListPeers(providerInstances, change.provider);
+      peersByProvider.set(change.provider, peers);
+      for (const provider of peers) {
+        const preferences = (Object.hasOwn(updated, provider) ? updated[provider] : undefined) ?? {
+          hiddenModels: [],
+          modelOrder: [],
+        };
+        const hiddenModels = preferences.hiddenModels.filter((model) => model !== change.model);
+        if (change.hidden) hiddenModels.push(change.model);
+        updated[provider] = { ...preferences, hiddenModels };
+      }
     }
     nextModelPreferences = updated;
   }
   if (setProviderModelOrder) {
-    const preferences = nextModelPreferences?.[setProviderModelOrder.provider] ?? {
-      hiddenModels: [],
-      modelOrder: [],
-    };
-    nextModelPreferences = {
-      ...nextModelPreferences,
-      [setProviderModelOrder.provider]: {
-        ...preferences,
+    const updated = { ...nextModelPreferences };
+    for (const provider of modelListPeers(providerInstances, setProviderModelOrder.provider)) {
+      updated[provider] = {
+        hiddenModels: updated[provider]?.hiddenModels ?? [],
         modelOrder: [...setProviderModelOrder.modelOrder],
-      },
-    };
+      };
+    }
+    nextModelPreferences = updated;
   }
   const next = deepMerge(current, patchForMerge);
   const disabled = next.disabledAgentMcpServers;
@@ -746,7 +806,7 @@ export function applyServerSettingsPatch(
       )
     : updated;
   if (!selectionPatch) {
-    return nextWithReplacements;
+    return inheritModelPreferences(current, nextWithReplacements);
   }
 
   const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId;
@@ -758,10 +818,10 @@ export function applyServerSettingsPatch(
         patch: selectionPatch.options,
       });
 
-  return {
+  return inheritModelPreferences(current, {
     ...nextWithReplacements,
     textGenerationModelSelection: createModelSelection(instanceId, model, options),
-  };
+  });
 }
 
 export function resolveModelPreferences(

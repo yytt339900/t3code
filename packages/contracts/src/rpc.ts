@@ -2514,6 +2514,15 @@ const WsOrchestrationV2SubscribePromptSuggestionRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2RequestPromptSuggestionRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.requestPromptSuggestion,
+  {
+    payload: OrchestrationV2RpcSchemas.requestPromptSuggestion.input,
+    success: OrchestrationV2RpcSchemas.requestPromptSuggestion.output,
+    error: Schema.Union([TextGenerationError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMetadata, {
   payload: Schema.Struct({}),
   success: TerminalMetadataStreamEvent,
@@ -3002,4 +3011,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsOrchestrationV2RequestPromptSuggestionRpc,
 ).middleware(RpcScopeAuthorization);

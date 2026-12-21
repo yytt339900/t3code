@@ -652,6 +652,41 @@ describe("synchronized model preferences", () => {
     ).toEqual({ hiddenModels: ["luna", "sol"], modelOrder: [] });
   });
 
+  it("keeps hidden models and order the same across accounts of one agent", () => {
+    const id = ProviderInstanceId.make;
+    const acp = (config: object) => ({ driver: ProviderDriverKind.make("acpRegistry"), config });
+    const claude = { driver: ProviderDriverKind.make("claudeAgent") };
+    const instances = {
+      [id("claude-team")]: claude,
+      [id("qwen")]: acp({ agentId: "qwen-code" }),
+      [id("qwen-2")]: acp({ source: "registry", agentId: "qwen-code" }),
+      [id("zcode")]: acp({ source: "local", agentId: "" }),
+    };
+    const changed = applyServerSettingsPatch(
+      { ...DEFAULT_SERVER_SETTINGS, providerInstances: instances },
+      {
+        setModelsHidden: [
+          { provider: id("claude-team"), model: "opus", hidden: true },
+          { provider: id("qwen"), model: "max", hidden: true },
+        ],
+        setProviderModelOrder: { provider: id("claudeAgent"), modelOrder: ["sonnet"] },
+      },
+    );
+    const claudeList = { hiddenModels: ["opus"], modelOrder: ["sonnet"] };
+    const qwenList = { hiddenModels: ["max"], modelOrder: [] };
+    expect(changed.providerModelPreferences).toEqual({
+      claudeAgent: claudeList,
+      "claude-team": claudeList,
+      qwen: qwenList,
+      "qwen-2": qwenList,
+    });
+    expect(
+      applyServerSettingsPatch(changed, {
+        providerInstances: { ...instances, [id("claude-new")]: claude },
+      }).providerModelPreferences?.[id("claude-new")],
+    ).toEqual(claudeList);
+  });
+
   it("migrates saved lists independently without claiming empty legacy lists", () => {
     expect(modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, {})).toBeNull();
     const patch = modelPreferencesMigrationPatch(DEFAULT_SERVER_SETTINGS, legacy)!;

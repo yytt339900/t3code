@@ -89,6 +89,7 @@ After a turn completes, the empty composer shows a predicted next message (tab c
 
 - Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
 - **Suggest next prompt model** chooses what writes the prediction. With **Each thread's own model**, Codex and Claude Code predict themselves and T3 asks the thread's own model for agents that cannot, such as Antigravity, ZCode and Qwen Code. With **A dedicated model**, every agent uses the model you pick.
+- On web and desktop, the light bulb button beside the attach button asks for a suggestion now. Use it when a thread shows none: the agent skipped it, T3 Code restarted since the turn ended (suggestions are not saved), or the turn was stopped. The composer must be empty and the turn finished. It asks the model chosen above, or the thread's own model.
 - Each suggestion uses one request on that model's plan. Claude skips suggestions on the first turn and near usage limits.
 - Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
 
