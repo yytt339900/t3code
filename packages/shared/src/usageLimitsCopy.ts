@@ -25,6 +25,9 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** Stands in for the percentage of a session that only the weekly limit blocks. @public */
+export const WEEKLY_LIMIT_USED_UP = msg("Weekly limit used up");
+
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
   Record<string, { readonly label: string | Msg; readonly description: string }>
 > = {

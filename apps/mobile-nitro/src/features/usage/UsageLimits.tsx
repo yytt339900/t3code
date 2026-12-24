@@ -18,6 +18,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  WEEKLY_LIMIT_USED_UP,
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -209,9 +210,11 @@ function PoolWindowRow(props: {
             </Text>
           ) : null)}
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {showUsed
-            ? m(msg`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`)
-            : m(msg`${{ remaining: pool.remainingPercent }}% left`)}
+          {single?.blockedByWeekly
+            ? m(WEEKLY_LIMIT_USED_UP)
+            : showUsed
+              ? m(msg`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`)
+              : m(msg`${{ remaining: pool.remainingPercent }}% left`)}
         </Text>
         {single ? <Icon name="chevron.right" size={12} color={theme.tertiary} /> : null}
       </View>
@@ -327,8 +330,9 @@ function PoolWindowRow(props: {
     <View layout={{ gap: 4 }}>
       {summary}
       <View>
-        {pool.columns.map(({ account, window }, index) => {
-          if (!window) return null;
+        {pool.columns.map((member, index) => {
+          if (!member.window) return null;
+          const { account, window } = member;
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
           const reset = resetLabels(window, now, m);
           return (
@@ -364,7 +368,9 @@ function PoolWindowRow(props: {
                 {accountName(account, m)}
               </Text>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {`${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
+                {member.blockedByWeekly
+                  ? m(WEEKLY_LIMIT_USED_UP)
+                  : `${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
               </Text>
               {reset ? (
                 <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

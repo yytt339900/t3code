@@ -10810,6 +10810,7 @@
   ],
   "c0866aaf188ceac1": ["Hoy a las ", ["hour"]],
   "0104ebdbc1ec7df1": ["Ayer a las ", ["hour"]],
+  "7b71aaf11a7f750f": "Límite semanal agotado",
   "d940d01c67aba38b": "General",
   "94edf69eaf5edc87": "Todo el uso de tu plan en este ciclo de facturación.",
   "9de99270831274a7": "Modelos de Cursor",
@@ -13757,6 +13758,7 @@
   "32f5322933d31c65": "Could not start sign-in. Try again.",
   "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
   "94cdb67e3a37baf6": "Mostrar detalles de la cuenta",
+  "b419cb3008cc3e1c": ["Segmento ", ["index"], ", ", ["account"], ", ", ["status"]],
   "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], " % usado"],
   "97ae0f5d60afd341": [
     "Segmento ",
@@ -13788,6 +13790,16 @@
     "%, queda un ",
     ["timeLeft"],
     "% de la ventana"
+  ],
+  "ccc491aa833eed7e": [
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
   ],
   "9bf9b364249a5911": [
     "Segmento ",

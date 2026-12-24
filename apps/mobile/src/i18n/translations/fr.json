@@ -10851,6 +10851,7 @@
   ],
   "c0866aaf188ceac1": [["hour"], " aujourd’hui"],
   "0104ebdbc1ec7df1": [["hour"], " hier"],
+  "7b71aaf11a7f750f": "Limite hebdomadaire atteinte",
   "d940d01c67aba38b": "Global",
   "94edf69eaf5edc87": "Toute l’utilisation de votre forfait sur ce cycle de facturation.",
   "9de99270831274a7": "Modèles Cursor",
@@ -13807,6 +13808,7 @@
   "32f5322933d31c65": "Could not start sign-in. Try again.",
   "95937b8d260b6a03": [["timeLeft"], " % de la fenêtre restant"],
   "94cdb67e3a37baf6": "Afficher les détails du compte",
+  "b419cb3008cc3e1c": ["Segment ", ["index"], ", ", ["account"], ", ", ["status"]],
   "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % utilisé"],
   "97ae0f5d60afd341": [
     "Segment ",
@@ -13830,6 +13832,16 @@
     " % restant, ",
     ["timeLeft"],
     " % de la fenêtre restant"
+  ],
+  "ccc491aa833eed7e": [
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédit de réinitialisation en réserve"],
+        "other": [["credits"], " crédits de réinitialisation en réserve"]
+      }
+    ]
   ],
   "9bf9b364249a5911": [
     "Segment ",

@@ -11619,6 +11619,7 @@
   ],
   "c0866aaf188ceac1": [["hour"], " dziś"],
   "0104ebdbc1ec7df1": [["hour"], " wczoraj"],
+  "7b71aaf11a7f750f": "Limit tygodniowy wyczerpany",
   "d940d01c67aba38b": "Ogółem",
   "94edf69eaf5edc87": "Całe użycie na Twoim planie w tym cyklu rozliczeniowym.",
   "9de99270831274a7": "Modele Cursor",
@@ -14849,6 +14850,7 @@
   "32f5322933d31c65": "Could not start sign-in. Try again.",
   "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
   "94cdb67e3a37baf6": "Pokaż szczegóły konta",
+  "b419cb3008cc3e1c": ["Segment ", ["index"], ", ", ["account"], ", ", ["status"]],
   "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", wykorzystano ", ["used"], "%"],
   "97ae0f5d60afd341": [
     "Segment ",
@@ -14880,6 +14882,18 @@
     "%, pozostało ",
     ["timeLeft"],
     "% okna"
+  ],
+  "ccc491aa833eed7e": [
+    [
+      "credits",
+      "plural",
+      {
+        "few": ["zgromadzono ", ["credits"], " kredyty resetu"],
+        "many": ["zgromadzono ", ["credits"], " kredytów resetu"],
+        "one": ["zgromadzono ", ["credits"], " kredyt resetu"],
+        "other": ["zgromadzono ", ["credits"], " kredytów resetu"]
+      }
+    ]
   ],
   "9bf9b364249a5911": [
     "Segment ",

@@ -1024,12 +1024,12 @@ describe("pooled account columns", () => {
 
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
   it.each([
-    ["claudeAgent", "13:00", 40, "14:00", 100],
-    ["claudeAgent", "15:00", 100, "15:00", 100],
-    ["codex", "15:00", 40, "14:00", 60],
+    ["claudeAgent", "13:00", 40, "14:00", 100, true],
+    ["claudeAgent", "15:00", 100, "15:00", 100, false],
+    ["codex", "15:00", 40, "14:00", 60, true],
   ] as const)(
     "%s session resetting at %s with %i percent spent becomes usable at %s with %i percent restored",
-    (driver, sessionReset, usedPercent, usableAt, restoresPercent) => {
+    (driver, sessionReset, usedPercent, usableAt, restoresPercent, blockedByWeekly) => {
       const at = (time: string) => `2026-09-03T${time}:00.000Z`;
       const a = {
         ...account("a", [
@@ -1053,6 +1053,7 @@ describe("pooled account columns", () => {
       expect(session?.resets[0]).toMatchObject({
         at: Date.parse(at(usableAt)),
         restoresPercent,
+        member: { blockedByWeekly },
       });
     },
   );

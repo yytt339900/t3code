@@ -794,6 +794,8 @@ export interface LimitPoolMember {
   readonly reported: ServerProviderUsageWindow;
   readonly window: ServerProviderUsageWindow;
   readonly refillPercent: number;
+  /** The session reads as spent only because the account's weekly limit is. */
+  readonly blockedByWeekly: boolean;
 }
 
 export interface LimitPoolWindow {
@@ -1017,13 +1019,20 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
         )
       : undefined;
   if (!spentWeekly)
-    return { account, reported, window: reported, refillPercent: reported.usedPercent };
+    return {
+      account,
+      reported,
+      window: reported,
+      refillPercent: reported.usedPercent,
+      blockedByWeekly: false,
+    };
 
   const weeklyReset = resetMillis(spentWeekly);
   const sessionReset = resetMillis(reported);
   const cutoff = Math.max(now, Date.parse(account.limits.checkedAt));
   let resetsAt: string | undefined;
   let refillPercent = 0;
+  let blockedByWeekly = true;
   // A stale or missing clock cannot tell us when blocked quota becomes usable.
   if (
     weeklyReset !== null &&
@@ -1037,6 +1046,7 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
     } else if (reported.usedPercent >= 100) {
       resetsAt = reported.resetsAt;
       refillPercent = 100;
+      blockedByWeekly = false;
     } else {
       resetsAt = spentWeekly.resetsAt;
       refillPercent = 100 - Math.max(0, Math.min(100, reported.usedPercent));
@@ -1048,6 +1058,7 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
     // Suppression is not session spending, so it has no session pace clock.
     window: { ...reported, usedPercent: 100, resetsAt, windowDurationMins: undefined },
     refillPercent,
+    blockedByWeekly,
   };
 }
 

@@ -17,7 +17,7 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import { resetCreditChoices, WEEKLY_LIMIT_USED_UP } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -188,7 +188,8 @@ export function UsageAccountScreen() {
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
-  const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const member = pool?.members.find((candidate) => candidate.account.key === accountKey);
+  const window = member?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 
@@ -231,11 +232,13 @@ export function UsageAccountScreen() {
               {window.label}
             </Text>
             <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-              {showUsed
-                ? m(
-                    msg`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`,
-                  )
-                : m(msg`${{ remaining: remainingPercent(window) }}% left`)}
+              {member?.blockedByWeekly
+                ? m(WEEKLY_LIMIT_USED_UP)
+                : showUsed
+                  ? m(
+                      msg`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`,
+                    )
+                  : m(msg`${{ remaining: remainingPercent(window) }}% left`)}
             </Text>
             {window.resetsAt ? (
               <Text fontSize={14} color={theme.secondary}>

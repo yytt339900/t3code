@@ -59,6 +59,7 @@ import {
   formatDuration,
   formatResetsIn,
   resetCreditChoices,
+  WEEKLY_LIMIT_USED_UP,
 } from "@t3tools/shared/usageLimitsCopy";
 
 function accountInitials(email: string): string {
@@ -190,6 +191,7 @@ function Row({ label, children }: { readonly label: string; readonly children: R
 function SegmentPopover({
   account,
   window,
+  blockedByWeekly,
   reset,
   now,
   redeem,
@@ -197,6 +199,7 @@ function SegmentPopover({
 }: {
   readonly account: LimitAccount;
   readonly window: LimitPoolMember["window"];
+  readonly blockedByWeekly: boolean;
   readonly reset: LimitPoolWindow["resets"][number] | undefined;
   readonly now: number;
   readonly redeem: ReturnType<typeof useResetCredit> | null;
@@ -254,15 +257,19 @@ function SegmentPopover({
         ) : null}
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-        <Row
-          label={
-            showUsed
-              ? gt({ context: "consumed usage" })`Used`
-              : gt({ context: "remaining usage" })`Left`
-          }
-        >
-          {displayed}%
-        </Row>
+        {blockedByWeekly ? (
+          <span className="text-foreground">{m(WEEKLY_LIMIT_USED_UP)}</span>
+        ) : (
+          <Row
+            label={
+              showUsed
+                ? gt({ context: "consumed usage" })`Used`
+                : gt({ context: "remaining usage" })`Left`
+            }
+          >
+            {displayed}%
+          </Row>
+        )}
         {window.resetsAt ? (
           <Row label={gt({ context: "when the usage window resets" })`Resets`}>
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
@@ -373,6 +380,7 @@ function PoolSegment({
 }: {
   readonly account: LimitAccount;
   readonly window: LimitPoolMember["window"];
+  readonly blockedByWeekly: boolean;
   readonly reset: LimitPoolWindow["resets"][number] | undefined;
   readonly refillPercent: number;
   readonly color: string;
@@ -419,6 +427,7 @@ function RedeemableSegment({
 function SegmentTriggers({
   account,
   window,
+  blockedByWeekly,
   reset,
   redeem,
   refillPercent,
@@ -435,7 +444,7 @@ function SegmentTriggers({
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const popover = use(SegmentPopoverContext) ?? undefined;
-  const payload: SegmentPayload = { account, window, reset, redeem };
+  const payload: SegmentPayload = { account, window, blockedByWeekly, reset, redeem };
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
@@ -449,10 +458,13 @@ function SegmentTriggers({
   const gt = useGT();
   const name =
     account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
+  const blockedLabel = blockedByWeekly ? m(WEEKLY_LIMIT_USED_UP) : null;
   const segmentLabel = [
-    showUsed
-      ? gt`${{ name }}: ${{ used: displayed }}% used`
-      : gt`${{ name }}: ${{ remaining }}% left`,
+    blockedLabel
+      ? `${name}: ${blockedLabel}`
+      : showUsed
+        ? gt`${{ name }}: ${{ used: displayed }}% used`
+        : gt`${{ name }}: ${{ remaining }}% left`,
     resetsIn,
     timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
     credits
@@ -543,7 +555,9 @@ function SegmentTriggers({
             />
           ) : null}
           {/* A single-account bar repeats the headline percentage. */}
-          {showAccountName ? (
+          {blockedLabel ? (
+            <span className="min-w-0 truncate font-semibold text-foreground">{blockedLabel}</span>
+          ) : showAccountName ? (
             <span className="shrink-0 font-semibold text-foreground tabular-nums">
               {usageLimitDisplayPercent(remaining, showUsed)}%
             </span>
@@ -586,7 +600,7 @@ function LegendRow({
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const popover = use(SegmentPopoverContext) ?? undefined;
-  const { account, window } = payload;
+  const { account, window, blockedByWeekly } = payload;
   const remaining = remainingPercent(window);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m, "refill");
@@ -611,7 +625,9 @@ function LegendRow({
       </span>
       <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
       <span className="shrink-0 font-semibold text-foreground tabular-nums">
-        {usageLimitDisplayPercent(remaining, showUsed)}%
+        {blockedByWeekly
+          ? m(WEEKLY_LIMIT_USED_UP)
+          : `${usageLimitDisplayPercent(remaining, showUsed)}%`}
       </span>
       <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
         {resetsIn ?? ""}
@@ -664,6 +680,7 @@ function PoolBar({
               key={member.account.key}
               account={member.account}
               window={member.window}
+              blockedByWeekly={member.blockedByWeekly}
               reset={restores.get(member.account.key)}
               refillPercent={member.refillPercent}
               color={normalizeProviderAccentColor(member.account.accentColor) ?? color}

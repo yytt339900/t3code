@@ -20,6 +20,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  WEEKLY_LIMIT_USED_UP,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
@@ -231,9 +232,11 @@ function PoolWindowRow({
     : null;
   const reset = refill ?? (single && resetLabels(single.window, now, m)?.full);
   const timeLeft = single ? paceRemainingPercent(single.window, now) : null;
-  const quotaLabel = showUsed
-    ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
-    : gt`${{ remaining: pool.remainingPercent }}% left`;
+  const quotaLabel = single?.blockedByWeekly
+    ? m(WEEKLY_LIMIT_USED_UP)
+    : showUsed
+      ? gt`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`
+      : gt`${{ remaining: pool.remainingPercent }}% left`;
   const summary = (
     <View className="gap-1.5">
       <View className="flex-row items-center gap-2">
@@ -318,6 +321,7 @@ function PoolWindowRow({
             />
           );
         const { account, window } = member;
+        const blockedLabel = member.blockedByWeekly ? m(WEEKLY_LIMIT_USED_UP) : null;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
         const timeLeft = paceRemainingPercent(window, now);
@@ -328,13 +332,15 @@ function PoolWindowRow({
             key={account.key}
             accessibilityRole="button"
             accessibilityLabel={
-              showUsed
-                ? timeLeft === null
-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
-                  : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ timeLeft }}% of the window left`
-                : timeLeft === null
-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`
-                  : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ timeLeft }}% of the window left`
+              blockedLabel
+                ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ status: blockedLabel }}`
+                : showUsed
+                  ? timeLeft === null
+                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
+                    : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ timeLeft }}% of the window left`
+                  : timeLeft === null
+                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`
+                    : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ timeLeft }}% of the window left`
             }
             accessibilityHint={gt`Show account details`}
             onPress={() => openAccount(account)}
@@ -367,8 +373,12 @@ function PoolWindowRow({
                       {accountName(account, m)}
                     </Text>
                   )}
-                  <Text className="text-sm font-t3-bold tabular-nums text-foreground">
-                    {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
+                  <Text
+                    numberOfLines={1}
+                    className="shrink text-sm font-t3-bold tabular-nums text-foreground"
+                  >
+                    {blockedLabel ??
+                      `${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
                   </Text>
                 </View>
                 {inlineReset && (resetsIn || credits) ? (
@@ -416,8 +426,10 @@ function PoolWindowRow({
   );
   const legend = (
     <View>
-      {pool.columns.map(({ account, window }, index) => {
-        if (!window) return null;
+      {pool.columns.map((member, index) => {
+        if (!member.window) return null;
+        const { account, window } = member;
+        const blockedLabel = member.blockedByWeekly ? m(WEEKLY_LIMIT_USED_UP) : null;
         const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
@@ -429,45 +441,61 @@ function PoolWindowRow({
             key={account.key}
             accessibilityRole="button"
             accessibilityLabel={
-              showUsed
-                ? resetsIn && credits
-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ resetsIn }}, ${plural(
-                      { credits },
-                      {
-                        one: part`${{ credits }} reset credit banked`,
-                        other: part`${{ credits }} reset credits banked`,
-                      },
-                    )}`
-                  : resetsIn
-                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ resetsIn }}`
-                    : credits
-                      ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${plural(
+              blockedLabel
+                ? [
+                    gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ status: blockedLabel }}`,
+                    resetsIn,
+                    credits
+                      ? gt`${plural(
                           { credits },
                           {
                             one: part`${{ credits }} reset credit banked`,
                             other: part`${{ credits }} reset credits banked`,
                           },
                         )}`
-                      : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
-                : resetsIn && credits
-                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ resetsIn }}, ${plural(
-                      { credits },
-                      {
-                        one: part`${{ credits }} reset credit banked`,
-                        other: part`${{ credits }} reset credits banked`,
-                      },
-                    )}`
-                  : resetsIn
-                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ resetsIn }}`
-                    : credits
-                      ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${plural(
-                          { credits },
-                          {
-                            one: part`${{ credits }} reset credit banked`,
-                            other: part`${{ credits }} reset credits banked`,
-                          },
-                        )}`
-                      : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")
+                : showUsed
+                  ? resetsIn && credits
+                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ resetsIn }}, ${plural(
+                        { credits },
+                        {
+                          one: part`${{ credits }} reset credit banked`,
+                          other: part`${{ credits }} reset credits banked`,
+                        },
+                      )}`
+                    : resetsIn
+                      ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${{ resetsIn }}`
+                      : credits
+                        ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used, ${plural(
+                            { credits },
+                            {
+                              one: part`${{ credits }} reset credit banked`,
+                              other: part`${{ credits }} reset credits banked`,
+                            },
+                          )}`
+                        : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ used }}% used`
+                  : resetsIn && credits
+                    ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ resetsIn }}, ${plural(
+                        { credits },
+                        {
+                          one: part`${{ credits }} reset credit banked`,
+                          other: part`${{ credits }} reset credits banked`,
+                        },
+                      )}`
+                    : resetsIn
+                      ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${{ resetsIn }}`
+                      : credits
+                        ? gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left, ${plural(
+                            { credits },
+                            {
+                              one: part`${{ credits }} reset credit banked`,
+                              other: part`${{ credits }} reset credits banked`,
+                            },
+                          )}`
+                        : gt`Segment ${{ index: index + 1 }}, ${{ account: accountName(account, m) }}, ${{ remaining }}% left`
             }
             accessibilityHint={gt`Show account details`}
             onPress={() => openAccount(account)}
@@ -490,7 +518,7 @@ function PoolWindowRow({
               {accountName(account, m)}
             </Text>
             <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-              {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
+              {blockedLabel ?? `${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
             </Text>
             <View className="flex-row items-center gap-1">
               {resetsIn ? (
@@ -807,11 +835,13 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const pool = matchedPool?.windows.find(
     (candidate) => candidate.id === windowId && candidate.kind === windowKind,
   );
-  const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const member = pool?.members.find((candidate) => candidate.account.key === accountKey);
+  const window = member?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -855,7 +885,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
             <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
               <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
               <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                {showUsed ? (
+                {member?.blockedByWeekly ? (
+                  m(WEEKLY_LIMIT_USED_UP)
+                ) : showUsed ? (
                   <T>
                     <Var>{usageLimitDisplayPercent(remainingPercent(window), true)}</Var>% used
                   </T>
