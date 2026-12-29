@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { mSource } from "gt-i18n";
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { M } from "gt-i18n";
 
 import {
+  bareThreadLinkHref,
   formatThreadLink,
   guessThreadLinkRef,
   hostedThreadLink,
@@ -30,7 +32,7 @@ const titlesIn =
   ({ environmentId, threadId }: ScopedThreadRef) =>
     titles[environmentId]?.[threadId];
 const japanese: M = (encodedMsg, options) => {
-  const english = mFallback(encodedMsg, options);
+  const english = mSource(encodedMsg, options);
   return (
     english === "Thread no longer available" ? "スレッドは利用できなくなりました" : english
   ) as typeof english;
@@ -82,6 +84,45 @@ describe("thread links", () => {
         title,
       ),
     ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
+  });
+
+  it("recognizes bare thread URIs in prose without linking code or parts of other URLs", () => {
+    const thread = ref("env-1", "thread:mcp:ns:review(1):0");
+    expect(threadLinkRefs(bareThreadLinkHref(thread), local)).toEqual([thread]);
+    expect(threadLinkRefs(`t3-thread://v2/env-1/${thread.threadId}`, local)).toEqual([]);
+
+    const emphasized = ref("env-1", "thread:mcp:ns:_review_:0");
+    expect(threadLinkRefs(`See ${bareThreadLinkHref(emphasized)} for details.`, local)).toEqual([
+      emphasized,
+    ]);
+
+    const uri = "t3-thread://v2/env-1/thread:a/b.2";
+    expect(threadLinkRefs(`_${uri}_ and ${uri}_`, local)).toEqual([
+      ref("env-1", "thread:a/b.2"),
+      ref("env-1", "thread:a/b.2_"),
+    ]);
+    expect(threadLinkRefs(`See (${uri}), then t3-thread://v1/task:1.`, local)).toEqual([
+      ref("env-1", "thread:a/b.2"),
+      ref("local", "task:1"),
+    ]);
+    expect(
+      threadLinkRefs(
+        [
+          "`" + uri + "`",
+          `[${uri}](https://example.org)`,
+          `https://example.org/?next=${uri}`,
+          `https://example.org/?next=(${uri})`,
+          `${uri}?next=other`,
+          "t3-thread://v2/missing",
+          "t3-thread://v2//invalid",
+          "other-t3-thread://v2/env/id",
+          "```",
+          uri,
+          "```",
+        ].join("\n"),
+        local,
+      ),
+    ).toEqual([]);
   });
 
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
@@ -168,6 +209,12 @@ describe("thread links", () => {
     expect(relabelThreadLinks("Intro\n    <t3-thread://v2/local/prose>", local, () => "New")).toBe(
       "Intro\n    [New](t3-thread://v2/local/prose)",
     );
+    for (const eol of ["\n", "\r\n", "\r"]) {
+      const unclosed = `Open \`tick${eol}${eol}See <t3-thread://v2/local/t1> \``;
+      expect(threadLinkRefs(unclosed, local)).toEqual([ref("local", "t1")]);
+      const closed = `Open \`tick${eol}See <t3-thread://v2/local/t1> \``;
+      expect(threadLinkRefs(closed, local)).toEqual([]);
+    }
     // Code spans and autolinks bind tighter than link brackets.
     for (const literal of [
       "See [label `](t3-thread://v2/local/t1)`",
@@ -182,6 +229,24 @@ describe("thread links", () => {
         () => "New",
       ),
     ).toBe("Note [x `a](b)` see [New](t3-thread://v2/local/t1) in `src/app.ts`");
+  });
+
+  it("reads fences next to lists as Markdown does", () => {
+    const link = (id: string) => `<t3-thread://v2/local/${id}>`;
+    const refs = (lines: string[]) =>
+      threadLinkRefs(lines.join("\n"), local).map(({ threadId }) => threadId);
+    expect(refs(["- See " + link("item"), "```", link("code"), "```", link("after")])).toEqual([
+      "item",
+      "after",
+    ]);
+    // A list item's own fence ends with the item, so the next column-one fence opens new code.
+    expect(refs(["- ```", "  " + link("code"), link("prose"), "```", link("late")])).toEqual([
+      "prose",
+    ]);
+    // An HTML block runs to the next blank line and takes the first fence marker with it.
+    expect(refs(["<div>", "```", "</div>", "", "- " + link("item"), "```", link("code")])).toEqual([
+      "item",
+    ]);
   });
 
   it("lists the threads a message's links can name, outside code", () => {

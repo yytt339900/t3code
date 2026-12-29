@@ -1,5 +1,5 @@
-import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -18,7 +18,7 @@ const isAskedQuestion = Schema.is(
 );
 
 function isAskUserQuestionRequest(
-  request: Parameters<NonNullable<AcpAdapterV2Flavor["extractPermissionQuestion"]>>[0],
+  request: Parameters<NonNullable<AcpAdapterFlavor["extractPermissionQuestion"]>>[0],
 ): boolean {
   const { toolCall } = request;
   if (toolCall.name === "AskUserQuestion") return true;
@@ -31,7 +31,7 @@ function isAskUserQuestionRequest(
 // agent reads back, and a skip option or a dismissed prompt declines the whole ask. The
 // bridge splits a multi-select question into one Include/Skip pair per option.
 export const extractAskUserQuestionPermission: NonNullable<
-  AcpAdapterV2Flavor["extractPermissionQuestion"]
+  AcpAdapterFlavor["extractPermissionQuestion"]
 > = (request) => {
   if (!isAskUserQuestionRequest(request)) return undefined;
   const { toolCall } = request;

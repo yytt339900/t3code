@@ -1,5 +1,5 @@
-import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -17,7 +17,7 @@ const isQwenQuestion = Schema.is(
 // Qwen Code asks ask_user_question through session/request_permission with Submit/Cancel options
 // and reads the replies from a top-level `answers` on the response, keyed by question index.
 export const extractQwenPermissionQuestion: NonNullable<
-  AcpAdapterV2Flavor["extractPermissionQuestion"]
+  AcpAdapterFlavor["extractPermissionQuestion"]
 > = (request) => {
   const meta = request.toolCall._meta;
   if (!Predicate.isObject(meta) || meta.qwenInteractionKind !== "user_question") return undefined;

@@ -1,8 +1,8 @@
-import {
-  type TranslatePlainLanguageInput,
-  type TranslatePlainLanguageResult,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type {
+  TranslatePlainLanguageInput,
+  TranslatePlainLanguageResult,
+} from "@t3tools/contracts/server";
 import { resolvePlainLanguageTranslationModelSelection } from "@t3tools/shared/serverSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

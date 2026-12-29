@@ -1,8 +1,8 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const HOUR_MS = 60 * 60 * 1_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -41,7 +41,7 @@ export function getProviderAuthExpiry(
 
 export function formatProviderAuthExpiry(
   expiry: ProviderAuthExpiry,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (expiry.isExpired) return resolve(msg("Sign-in expired"));
   const duration = formatDuration(expiry.remainingMs, resolve);
@@ -50,7 +50,7 @@ export function formatProviderAuthExpiry(
 
 export function formatProviderAuthExpiryShort(
   expiry: ProviderAuthExpiry,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (expiry.isExpired) return resolve(msg("Expired"));
   const duration = formatDuration(expiry.remainingMs, resolve);

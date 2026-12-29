@@ -1,11 +1,11 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   resolveProjectProviderInstanceEnabled,
-  type ProjectId,
-  type ServerSettings,
   type AccountPoolStrategy,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
 
 import { accountPoolKey } from "@t3tools/shared/accountPool";
 import { applicableUsageWindows, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";

@@ -1,17 +1,15 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  officialAcpRegistryIconUrlForAgentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+import { officialAcpRegistryIconUrlForAgentId } from "@t3tools/contracts/acpRegistry";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
   acpAgentBrand,
+  collectExternalUsageLinks,
   collectHttpQuotaPools,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
@@ -110,18 +108,63 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
-  it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
+  const monthlySpend = {
+    id: "monthly_spend",
+    kind: "monthly",
+    label: "Monthly spend",
+    usedPercent: 100,
+  } as const;
+  const spentSession = { ...window, usedPercent: 100 };
+  it.each([
+    [
+      "with room in its plan windows",
+      [
+        { ...window, usedPercent: 18 },
+        { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 4 },
+        monthlySpend,
+      ],
+      undefined,
+      null,
+    ],
+    [
+      "with an exhausted session",
+      [monthlySpend, spentSession],
+      spentSession,
+      spentSession.resetsAt,
+    ],
+    ["with only a monthly spend cap", [monthlySpend], monthlySpend, null],
+  ] as const)("resolves a Claude default %s", (_name, windows, expectedWindow, resetsAt) => {
+    const claude = { ...available, usageLimits: { checkedAt: available.checkedAt, windows } };
+    const result = resolveNewThreadModelSelection({
+      defaultSelection: fallback,
+      fallbackSelection: selection,
+      providers: [claude, provider({})],
+      now,
+    });
+    expect(result).toEqual(
+      expectedWindow
+        ? { selection, fallback: { provider: claude, resetsAt } }
+        : { selection: fallback, fallback: null },
+    );
+    expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
+  });
+  it("keeps a full allowance usable when it can go over", () => {
+    const windows = [{ ...window, usedPercent: 100, overageAllowed: true }];
     expect(
       exhaustedUsageWindow(
-        provider({
-          usageLimits: {
-            checkedAt: limited.checkedAt,
-            windows: [{ ...window, usedPercent: 100, resetsAt }],
-          },
-        }),
+        provider({ usageLimits: { checkedAt: limited.checkedAt, windows } }),
         now,
       ),
-    ).toBeDefined();
+    ).toBeUndefined();
+  });
+  it("treats an unknown reset as exhausted", () => {
+    const exhausted = { ...window, usedPercent: 100, resetsAt: undefined };
+    expect(
+      exhaustedUsageWindow(
+        provider({ usageLimits: { checkedAt: limited.checkedAt, windows: [exhausted] } }),
+        now,
+      ),
+    ).toEqual(exhausted);
   });
   it.each([
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
@@ -224,6 +267,7 @@ describe("pools", () => {
     const native = provider({
       driver: claude,
       instanceId: ProviderInstanceId.make("claude"),
+      displayName: "Claude",
       auth: { status: "authenticated", email: "Same@example.com" },
       usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 40 }] },
     });
@@ -237,6 +281,7 @@ describe("pools", () => {
             providers: [
               {
                 ...native,
+                displayName: "Work",
                 usageLimits: {
                   checkedAt: "2026-09-03T11:30:00.000Z",
                   windows: [{ ...window, usedPercent: 55 }],
@@ -265,6 +310,8 @@ describe("pools", () => {
     expect(accounts).toHaveLength(1);
     expect(accounts[0]).toMatchObject({
       key: "env-a:claude",
+      displayName: "Work",
+      namedBy: { environmentId: "env-b", instanceId: "claude" },
       sourceLabel: null,
       redeem: { environmentId: "env-b", input: { instanceId: "claude" } },
       environments: [
@@ -273,12 +320,6 @@ describe("pools", () => {
       ],
     });
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
-    expect(
-      accounts[0]?.readings?.map((reading) => [reading.label, reading.windows[0]?.usedPercent]),
-    ).toEqual([
-      ["Desktop", 55],
-      ["Laptop", 40],
-    ]);
   });
 
   it("merges OpenCode Go limits from machines with the same API key", () => {
@@ -456,11 +497,7 @@ describe("pools", () => {
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.windows[0]?.usedPercent).toBe(55);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
-    expect(account?.redeem).toMatchObject({
-      environmentId: "env-a",
-      label: "Laptop",
-      input: { instanceId: "claude" },
-    });
+    expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
   });
 
@@ -490,29 +527,7 @@ describe("pools", () => {
     ]);
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
-    expect(account?.redeem).toMatchObject({
-      environmentId: "env-b",
-      label: "Desktop",
-      input: { instanceId: "codex" },
-    });
-  });
-
-  it("invalidates a reset confirmation on refresh only when the login is unidentified", () => {
-    const read = (at: string, email?: string) => {
-      const login = provider({
-        auth: { status: "authenticated", email },
-        usageLimits: { checkedAt: at, windows: [window], resetCredits: { availableCount: 1 } },
-      });
-      const [account] = collectLimitAccounts(
-        new Map([
-          [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [login] } }],
-        ]),
-      );
-      return account!.redeem;
-    };
-    const later = "2026-09-03T11:30:00.000Z";
-    expect(read(checkedAt)).not.toEqual(read(later));
-    expect(read(checkedAt, "same@example.com")).toEqual(read(later, "same@example.com"));
+    expect(account?.redeem).toEqual({ environmentId: "env-b", input: { instanceId: "codex" } });
   });
 
   it("keeps one email in two workspaces apart while merging each workspace's duplicates", () => {
@@ -791,6 +806,51 @@ describe("pools", () => {
     ).toEqual(["weekly", "weekly:secondary"]);
   });
 
+  it("keeps Codex monthly subscription usage separate from individual credit caps", () => {
+    const monthly = {
+      id: "primary",
+      kind: "monthly",
+      label: "Monthly",
+      usedPercent: 20,
+      windowDurationMins: 30 * 24 * 60,
+    } as const;
+    const individual = {
+      id: "individual",
+      kind: "monthly",
+      label: "Monthly credit limit",
+      usedPercent: 100,
+    } as const;
+    const account = (id: string, windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
+      key: id,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: id,
+      email: undefined,
+      plan: undefined,
+      accentColor: undefined,
+      environments: [],
+      sourceLabel: null,
+      redeem: null,
+      limits: { checkedAt, windows },
+    });
+
+    for (const accounts of [
+      [account("a", [monthly]), account("b", [individual])],
+      [account("a", [individual]), account("b", [monthly])],
+      [account("a", [monthly, individual]), account("b", [individual])],
+      [account("a", [individual, monthly]), account("b", [monthly])],
+    ]) {
+      const [pool] = collectLimitPools(accounts, now);
+      const rows = new Map(pool?.windows.map((row) => [row.id, row]));
+      expect(rows.size).toBe(2);
+      const subscription = rows.get("monthly");
+      const credits = rows.get("monthly:individual");
+      expect(subscription).toMatchObject({ label: "Monthly", remainingPercent: 80 });
+      expect(credits).toMatchObject({ label: "Monthly credit limit", remainingPercent: 0 });
+      expect(subscription?.members.every((member) => member.window.id === "primary")).toBe(true);
+      expect(credits?.members.every((member) => member.window.id === "individual")).toBe(true);
+    }
+  });
+
   it("weights pooled Codex quota and resets by each account's plan capacity", () => {
     const [pool] = collectLimitPools(
       collectLimitAccounts(
@@ -804,20 +864,17 @@ describe("pools", () => {
                 usageLimitSources: [
                   {
                     ...source,
-                    accounts: (
-                      [
-                        ["pro", "ChatGPT Pro 200 Subscription", 100, weekly.resetsAt],
-                        ["plus", "ChatGPT Plus Subscription", 0, weekly.resetsAt],
-                        ["expired", "Business", 0, checkedAt],
-                      ] as const
-                    ).map(([id, plan, usedPercent, resetsAt]) => ({
-                      id,
+                    accounts: [
+                      ["pro", "ChatGPT Pro 200 Subscription", 100],
+                      ["plus", "ChatGPT Plus Subscription", 0],
+                    ].map(([id, plan, usedPercent]) => ({
+                      id: String(id),
                       email: `${id}@example.com`,
                       driver: ProviderDriverKind.make("codex"),
-                      plan,
+                      plan: String(plan),
                       usageLimits: {
                         checkedAt,
-                        windows: [{ ...weekly, id: "secondary", usedPercent, resetsAt }],
+                        windows: [{ ...weekly, id: "secondary", usedPercent: Number(usedPercent) }],
                       },
                     })),
                   },
@@ -830,8 +887,7 @@ describe("pools", () => {
       now,
     );
     const [pooledWeekly] = pool?.windows ?? [];
-    // The expired plan stays visible without changing the 20:1 split between current plans.
-    expect(pooledWeekly?.members).toHaveLength(3);
+    // Pro 20x holds 20 of the pool's 21 capacity parts.
     expect(pooledWeekly?.remainingPercent).toBe(5);
     expect(
       pooledWeekly?.resets.map(({ member, restoresPercent }) => [
@@ -1093,7 +1149,6 @@ describe("pooled account columns", () => {
         label: unnamed ? "Antigravity weekly" : "Weekly",
         usedPercent: 55,
         windowDurationMins: 10_080,
-        resetsAt: "2026-09-03T12:00:00.000Z",
       },
       {
         id: `${secondId}-5h`,
@@ -1504,5 +1559,40 @@ describe("acpAgentBrand", () => {
         iconUrl: officialAcpRegistryIconUrlForAgentId("kimi") ?? undefined,
       }),
     ).toBeNull();
+  });
+});
+
+describe("external usage links", () => {
+  const managed = (auth: ServerProvider["auth"]) =>
+    new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: {
+            providers: [
+              provider({
+                auth,
+                usageLimits: {
+                  checkedAt: "2026-09-03T11:00:00.000Z",
+                  windows: [],
+                  unavailable: { reason: "unsupported", message: "Ask your administrator." },
+                  externalUsage: { label: "Quota", url: "https://example.com/quota" },
+                },
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+  it.each([
+    ["authenticated", 1, 0],
+    ["unknown", 1, 0],
+    ["unauthenticated", 0, 1],
+  ] as const)("shows a %s account's guidance exactly once", (status, links, notices) => {
+    const presentations = managed({ status });
+    expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
+    expect(collectLimitNotices(presentations)).toHaveLength(notices);
   });
 });

@@ -1,4 +1,5 @@
-import { type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { getMessages } from "gt-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useSyncExternalStore } from "react";
 
@@ -219,7 +220,7 @@ export async function togglePlainLanguageTranslation(input: {
       persistToStorage();
       return { ok: true };
     }
-    const error = formatEnvironmentQueryError(result.cause);
+    const error = formatEnvironmentQueryError(result.cause, await getMessages());
     errorsByKey.set(key, error);
     return { ok: false, error };
   } finally {

@@ -1,12 +1,10 @@
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import { describe, expect, it } from "vite-plus/test";
 
 import { extractAskUserQuestionPermission } from "./askUserQuestionAcp.ts";
 import { exitPlanModeApprovalPresentation } from "./exitPlanModeAcp.ts";
 
-type PermissionRequest = Parameters<
-  NonNullable<AcpAdapterV2Flavor["extractPermissionQuestion"]>
->[0];
+type PermissionRequest = Parameters<NonNullable<AcpAdapterFlavor["extractPermissionQuestion"]>>[0];
 
 const askedQuestions = [
   {

@@ -1,4 +1,5 @@
-import type { OrchestrationV2PromptSuggestion, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,6 +34,7 @@ export const layer = Layer.effect(
         SubscriptionRef.update(store, (current) => {
           const next = new Map(current);
           next.delete(threadId);
+          if (suggestion.text === "") return next;
           next.set(threadId, suggestion);
           for (const oldest of next.keys()) {
             if (next.size <= MAX_PROMPT_SUGGESTIONS) break;

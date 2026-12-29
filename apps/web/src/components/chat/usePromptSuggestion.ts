@@ -1,5 +1,7 @@
-import type { EnvironmentId, OrchestrationV2Run, RunId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { useMessages } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
 
 import type { Thread } from "../../types";
@@ -81,6 +83,7 @@ export function usePromptSuggestion(
         })
       : null,
   );
+  const m = useMessages();
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
   const offered = offeredPromptSuggestion(data, thread?.latestRun, runs);
   return {
@@ -100,7 +103,7 @@ export function usePromptSuggestion(
       if (result._tag === "Failure") {
         return isAtomCommandInterrupted(result)
           ? null
-          : { status: "failed", error: formatEnvironmentQueryError(result.cause) };
+          : { status: "failed", error: formatEnvironmentQueryError(result.cause, m) };
       }
       if (result.value === null) return { status: "empty" };
       // Asking again brings back a suggestion Escape hid.

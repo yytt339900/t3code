@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   resolveModelDisplayName,
   resolveModelShortName,
@@ -13,6 +13,7 @@ export type ModelEsque = {
   isDefault?: boolean | undefined;
   badge?: "new" | undefined;
   isLegacy?: boolean | undefined;
+  notice?: string | undefined;
   isUnavailable?: boolean | undefined;
 };
 

@@ -7,15 +7,16 @@ import {
   IsoDateTime,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderTurn,
-  type ServerProvider,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderTurn,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,14 +27,15 @@ import * as Stream from "effect/Stream";
 
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -55,17 +57,17 @@ const makeAdapter = (
   instanceId: ProviderInstanceId,
   cwd: string,
   endTurn?: Deferred.Deferred<void>,
-  onStart?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => void,
+  onStart?: (turn: ProviderAdapter.ProviderAdapterTurnInput) => void,
 ) => {
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         let runningTurn: OrchestrationV2ProviderTurn | null = null;
         let runningRunOrdinal = 1;
         let endTurnArmed = endTurn !== undefined;
@@ -103,7 +105,7 @@ const makeAdapter = (
             status: "ready",
             cwd,
             model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -195,7 +197,7 @@ const makeLayer = (
   endParentTurn?: Deferred.Deferred<void>,
   options?: {
     readonly busyPeer?: boolean;
-    readonly onStart?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => void;
+    readonly onStart?: (turn: ProviderAdapter.ProviderAdapterTurnInput) => void;
   },
 ) => {
   const layerAdapters = ProviderAdapterRegistry.layerFromAdapters(
@@ -217,17 +219,18 @@ const makeLayer = (
     },
   };
   const settings = ServerSettings.layerTest(accountSettings);
+  const databaseLayer = SqlitePersistence.layerMemory;
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "delegated-account-pool-routing" },
     layerAdapters,
-    { runEffectWorker: false, settings: accountSettings },
+    { databaseLayer, runEffectWorker: false, settings: accountSettings },
   );
   const layerOrchestration = Layer.merge(
     layerOrchestrator,
     ThreadManagementService.layer.pipe(
       Layer.provide(layerOrchestrator),
       Layer.provide(settings),
-      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(databaseLayer))),
     ),
   );
   return OrchestratorMcpService.layer.pipe(
@@ -237,6 +240,10 @@ const makeLayer = (
     Layer.provide(
       Layer.mergeAll(
         layerAdapters,
+        databaseLayer,
+        ServerConfig.layerTest(cwd, { prefix: "t3-delegated-pool-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(
             accounts.map((id) =>
@@ -325,7 +332,7 @@ const routesOf = (orchestrator: Orchestrator.OrchestratorV2Shape) =>
 it.effect("a delegated task that names no account spreads its parent's fan-out over the pool", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("delegated-account-pool-routing");
-    const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+    const started: ProviderAdapter.ProviderAdapterTurnInput[] = [];
     yield* Effect.gen(function* () {
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const orchestrator = yield* startParent(cwd);

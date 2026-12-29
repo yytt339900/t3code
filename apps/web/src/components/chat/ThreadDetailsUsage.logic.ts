@@ -1,11 +1,11 @@
-import {
-  EnvironmentId,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageLimits,
-  type ServerProviderUsageWindow,
-  type UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -20,7 +20,6 @@ import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
-  | { readonly kind: "stale" }
   | { readonly kind: "pool"; readonly windows: readonly LimitPoolWindow[] };
 
 export function threadLimitLabel({
@@ -139,12 +138,7 @@ function hubPool(
     ],
   ]);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  const windows = pools
-    .flatMap(displayLimitWindows)
-    .flatMap((window) =>
-      window.currentMembers.length ? [{ ...window, members: window.currentMembers }] : [],
-    );
-  return windows.length > 0 ? { kind: "pool", windows } : { kind: "stale" };
+  return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
 }
 
 export function poolSources(window: Pick<LimitPoolWindow, "members">) {

@@ -1,15 +1,14 @@
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isDelegatedAppThread,
-  type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PromptSuggestion,
   type OrchestrationV2Run,
   type OrchestrationV2RunStatus,
-  type RunId,
-  TextGenerationError,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { createModelSelection } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Cause from "effect/Cause";
@@ -28,7 +27,7 @@ import type * as Orchestrator from "./Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { repeatsAttachmentPrompt } from "./Adapters/promptSuggestion.ts";
+import { repeatsAttachmentPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PromptSuggestions from "./PromptSuggestions.ts";
 
@@ -47,7 +46,7 @@ type RequestThread = Pick<OrchestrationV2AppThread, "deletedAt"> &
   Parameters<typeof isDelegatedAppThread>[0];
 
 /** Their adapters emit `prompt_suggestion.updated` while no dedicated model is set. */
-const PREDICTS_OWN_NEXT_PROMPT: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
+const PREDICTS_OWN_NEXT_PROMPT: ReadonlySet<string> = new Set(["codex", "claudeAgent", "pi"]);
 const MAX_TRANSCRIPT_MESSAGES = 8;
 /** Fetch extra messages so trailing notifications or multi-message turns don't crowd out the exchange. */
 const RECENT_MESSAGE_FETCH_LIMIT = 32;

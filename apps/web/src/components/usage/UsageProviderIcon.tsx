@@ -1,4 +1,4 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { cn } from "~/lib/utils";
 
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";

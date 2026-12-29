@@ -1,11 +1,7 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -25,7 +21,6 @@ const setup = vi.hoisted(() => ({
   cancelInstall: vi.fn(),
   removeInstall: vi.fn(),
   confirm: vi.fn(),
-  openExternal: vi.fn(),
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -76,12 +71,10 @@ const publish = () =>
   });
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
-  ensureLocalApi: () =>
-    ({ dialogs: { confirm: setup.confirm }, shell: { openExternal: setup.openExternal } }) as never,
+  ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
 }));
 
 import { ProviderSetupSection } from "./ProviderSetupSection";
-import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 
 const environmentId = EnvironmentId.make("remote-google");
 const instanceId = ProviderInstanceId.make("antigravity_work");
@@ -129,7 +122,6 @@ function section(options: SectionOptions = {}) {
       binaryPath={options.binaryPath}
       enabled={options.enabled ?? true}
       readOnly={options.readOnly ?? false}
-      onEnable={vi.fn()}
       displayName="Antigravity"
       managedRuntime
     />
@@ -184,67 +176,6 @@ function resetSetup() {
   }
   setup.confirm.mockReset().mockResolvedValue(false);
 }
-
-describe("Claude account sign-in", () => {
-  it("starts once, opens only its own flow and submits the remote code to the new instance", async () => {
-    resetSetup();
-    const accountId = ProviderInstanceId.make("claudeAgent_2");
-    const url = "https://claude.ai/oauth/authorize";
-    setup.auth = authState({
-      instanceId: accountId,
-      phase: "idle",
-      flowId: null,
-      authorizationUrl: null,
-    });
-    setup.startAuth.mockResolvedValue({ _tag: "Success", value: { flowId: "new" } });
-    await using screen = await render(
-      <ProviderAuthenticationSection
-        environmentId={environmentId}
-        environmentLabel="Remote"
-        instanceId={accountId}
-        provider={{
-          ...provider,
-          instanceId: accountId,
-          driver: ProviderDriverKind.make("claudeAgent"),
-        }}
-        readOnly={false}
-        autoStartClaude
-      />,
-    );
-    expect(setup.startAuth).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: accountId, callbackMode: "client" },
-    });
-    setup.auth = authState({
-      instanceId: accountId,
-      flowId: "other",
-      authorizationUrl: url,
-      interaction: {
-        type: "browser",
-        id: "browser",
-        url,
-        requiresConsent: false,
-        acceptsCallback: true,
-      },
-    });
-    await publish();
-    expect(setup.openExternal).not.toHaveBeenCalled();
-    setup.auth = { ...setup.auth, flowId: "new" };
-    await publish();
-    expect(setup.openExternal).toHaveBeenCalledExactlyOnceWith(url);
-    const code = screen.container.querySelector<HTMLInputElement>('input[type="password"]')!;
-    await userEvent.fill(code, "one-time-code");
-    await screen.getByRole("button", { name: "Continue" }).click();
-    expect(setup.completeAuth).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: accountId, flowId: "new", callbackUrl: "one-time-code" },
-    });
-    expect(code.value).toBe("");
-    setup.auth = authState({ instanceId: accountId, phase: "cancelled", authorizationUrl: null });
-    await publish();
-    expect(setup.startAuth).toHaveBeenCalledTimes(1);
-  });
-});
 
 describe("Antigravity setup", () => {
   it("waits for verified auth after submitting a callback to the selected environment", async () => {

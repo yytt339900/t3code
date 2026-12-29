@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /** The pool an instance belongs to. It is also the key of `accountPoolPinnedInstances`. */
 export function accountPoolKey(

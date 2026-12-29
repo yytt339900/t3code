@@ -5,16 +5,13 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isWebUrl } from "@t3tools/shared/url";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { isWebUrl } from "../../browser/webUrl";
-import { m } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -90,7 +87,7 @@ export function useInlineProviderAuth({
       const failure = squashAtomCommandFailure(result);
       setError(
         failure instanceof Error
-          ? (thrownErrorMessage(failure, m) ?? failure.message)
+          ? (thrownErrorMessage(failure, messages) ?? failure.message)
           : gt`Provider sign-in failed. Try again.`,
       );
     }

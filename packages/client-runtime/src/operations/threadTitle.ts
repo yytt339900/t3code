@@ -1,13 +1,13 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { truncate } from "@t3tools/shared/String";
 
-import { collectComposerModelMentions } from "../composerModelMentions.ts";
+import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 
 export interface ThreadTitleSeedInput {
   readonly text: string;
@@ -22,21 +22,11 @@ function normalizeTitleSeed(value: string): string {
   return assistantCitationsToPlainText(value).trim().replace(/\s+/gu, " ").normalize("NFC");
 }
 
-function modelMentionsAsSlugs(value: string): string {
-  let result = "";
-  let cursor = 0;
-  for (const mention of collectComposerModelMentions(value)) {
-    result += value.slice(cursor, mention.start) + mention.model;
-    cursor = mention.end;
-  }
-  return result + value.slice(cursor);
-}
-
 function attachedImagesTitle(count: number, resolve: M): string {
   return count === 1 ? resolve(msg("Attached image")) : resolve(msg("Attached images"));
 }
 
-export function threadTitleTextFromPrompt(value: string, resolve: M = mFallback): string {
+export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): string {
   const imageIds = new Set<string>();
   const prose = replaceComposerContextReferences(value, (reference) => {
     if (reference.kind === "image") {
@@ -46,12 +36,16 @@ export function threadTitleTextFromPrompt(value: string, resolve: M = mFallback)
     return reference.label;
   });
   return (
-    normalizeTitleSeed(modelMentionsAsSlugs(composerFileLinksToPlainText(prose))) ||
-    (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")
+    normalizeTitleSeed(
+      composerModelMentionsToPlainText(
+        composerFileLinksToPlainText(prose),
+        (_source, { model }) => model,
+      ),
+    ) || (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")
   );
 }
 
-export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = mFallback): string {
+export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = mSource): string {
   const text = threadTitleTextFromPrompt(input.text, resolve);
   if (text.length > 0) {
     return truncate(text);

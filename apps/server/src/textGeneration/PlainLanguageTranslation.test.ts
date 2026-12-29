@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -87,6 +88,8 @@ describe("PlainLanguageTranslation", () => {
           refreshUsageLimits: () => Effect.void,
           getProviderMaintenanceCapabilitiesForInstance: () => Effect.die("unused"),
           setProviderMaintenanceActionState: () => Effect.succeed([]),
+          preloadAdapter: () => Effect.void,
+          rescanWorkspace: () => Effect.succeed([]),
           streamChanges: Stream.empty,
         }),
       );
