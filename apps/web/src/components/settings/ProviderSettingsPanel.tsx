@@ -658,6 +658,9 @@ export function EnvironmentProviderSettings({
     return (
       <ProviderInstanceRow
         key={row.instanceId}
+        environmentId={environmentId}
+        instanceId={row.instanceId}
+        readOnly={readOnly}
         instance={row.explicitInstance ?? { driver: row.driver }}
         provider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
         projectOverride={

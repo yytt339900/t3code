@@ -8,6 +8,7 @@ import {
   customModelSlugProblem,
   supportsCustomModels,
 } from "@t3tools/client-runtime/custom-model-editor";
+import { stripLeadingModelTag } from "@t3tools/client-runtime/provider-clients";
 import {
   bulkHideModels,
   describeModelCapabilities,
@@ -322,7 +323,10 @@ export function ProviderModelsSection({
         ) : !canWritePreferences ? (
           <T>This connection lacks permission to change settings on the selected environment.</T>
         ) : builtInModels.length > 0 ? (
-          <T>Turn a model off to hide it from the model picker.</T>
+          <T>
+            Turn a model off to hide it from the model picker. Hidden models and order also apply to
+            every other account of this provider.
+          </T>
         ) : null
       }
       headerAction={
@@ -598,7 +602,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
               isHidden ? "text-muted-foreground" : "text-foreground/90",
             )}
           >
-            {model.name}
+            {stripLeadingModelTag(model.name)}
           </span>
           {model.isCustom ? (
             <span className="shrink-0 text-xs text-muted-foreground">

@@ -77,10 +77,12 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ProviderWizardAuthenticationStep: (props: {
     environmentId: string;
     instanceId: string;
+    autoStart?: boolean;
     onFinish: () => void;
   }) => (
     <section aria-label="Sign-in step">
       {props.environmentId}/{props.instanceId}
+      {props.autoStart ? " starts by itself" : null}
       <button type="button" onClick={props.onFinish}>
         Finish sign-in
       </button>
@@ -162,6 +164,26 @@ describe("AddProviderInstanceDialog environment routing", () => {
         config: { setupMode: "existing" },
       },
     });
+  });
+
+  it("gives a new Claude account its own config folder and goes on to its sign-in", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Add Claude account");
+    await click("Continue to sign-in");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "claudeAgent_2",
+      instance: {
+        driver: "claudeAgent",
+        enabled: true,
+        displayName: "Claude 2",
+        config: { homePath: expect.stringMatching(/^~\/\.claude-t3\/[0-9a-f-]{36}$/) },
+      },
+    });
+    expect(signInStep()?.textContent).toContain("remote-device/claudeAgent_2 starts by itself");
   });
 
   // regression: #2813 the wizard advanced past an invalid instance id

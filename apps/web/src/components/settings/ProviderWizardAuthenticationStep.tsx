@@ -11,6 +11,7 @@ import {
   isProviderSnapshotHealthy,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useGT, useMessages } from "gt-react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
@@ -20,16 +21,20 @@ import { ProviderAuthenticationSection, SignInStatus } from "./ProviderAuthentic
 import { ProviderSetupSection } from "./ProviderSetupSection";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
+import { useInlineProviderAuth } from "./useInlineProviderAuth";
 
 export function ProviderWizardAuthenticationStep({
   environmentId,
   environmentLabel,
   instanceId,
+  autoStart = false,
   onFinish,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
+  /** Starts the sign-in and opens its page once the new instance is ready. */
+  readonly autoStart?: boolean;
   readonly onFinish: () => void;
 }) {
   const gt = useGT();
@@ -57,6 +62,25 @@ export function ProviderWizardAuthenticationStep({
       provider.auth.status === "unauthenticated" ||
       !isProviderSnapshotHealthy(provider));
   const done = signedIn || (!checking && !needsAccount);
+
+  const { start } = useInlineProviderAuth({ environmentId, instanceId });
+  const started = useRef(false);
+  const readyToStart =
+    autoStart &&
+    provider?.enabled === true &&
+    provider.installed &&
+    provider.setup?.canAuthenticate === true &&
+    !signedIn &&
+    auth?.phase === "idle";
+  const startOnce = useEffectEvent(() => {
+    if (started.current) return;
+    started.current = true;
+    void start();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the new instance's sign-in once the server has registered it
+  useEffect(() => {
+    if (readyToStart) startOnce();
+  }, [readyToStart]);
 
   return (
     <>

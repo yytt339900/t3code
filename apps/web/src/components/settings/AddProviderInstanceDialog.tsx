@@ -5,6 +5,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   acpManualProblems,
   defaultNewProviderName,
+  hasSignedInAccount,
   NEW_PROVIDER_DEFINITIONS,
   newProviderInstance,
   newProviderInstanceId,
@@ -27,6 +28,7 @@ import {
   ProviderInstanceId,
   type ProviderInstanceEnvironmentVariable,
 } from "@t3tools/contracts/providerInstance";
+import { CLAUDE_ACCOUNT_HOME_PREFIX } from "@t3tools/contracts/settings";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -38,7 +40,7 @@ import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
 } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -66,6 +68,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
+const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const ACP_DEFINITION = providerClients.get(ACP_DRIVER_KIND)!;
 const PROVIDER_OPTIONS = [
@@ -224,6 +227,33 @@ function CodexAccountChoice({
   );
 }
 
+/** Another Claude account needs a config folder of its own; one set up elsewhere is pointed at. */
+function ClaudeAccountChoice({
+  value,
+  onChange,
+}: {
+  readonly value: "new" | "manual";
+  readonly onChange: (value: "new" | "manual") => void;
+}) {
+  const gt = useGT();
+  return (
+    <p className="text-xs text-muted-foreground">
+      {value === "new" ? (
+        <>
+          {gt`This account has its own Claude config folder. Choose the other account when signing in.`}{" "}
+          <InlineButton onClick={() => onChange("manual")}>
+            <T>Configure manually</T>
+          </InlineButton>
+        </>
+      ) : (
+        <InlineButton onClick={() => onChange("new")}>
+          <T>Add Claude account</T>
+        </InlineButton>
+      )}
+    </p>
+  );
+}
+
 function AgentLinks({ agent }: { readonly agent: AcpRegistrySearchAgent }) {
   const gt = useGT();
   return (
@@ -321,6 +351,8 @@ export function AddProviderInstanceDialog({
   );
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");
+  // Until chosen, a second account gets its own folder and a first one uses Claude Code's.
+  const [claudeAccount, setClaudeAccount] = useState<"new" | "manual" | null>(null);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -329,6 +361,7 @@ export function AddProviderInstanceDialog({
   const [created, setCreated] = useState<{
     readonly instanceId: ProviderInstanceId;
     readonly name: string;
+    readonly autoStart: boolean;
   } | null>(null);
 
   const popupRef = useRef<HTMLDivElement>(null);
@@ -398,6 +431,12 @@ export function AddProviderInstanceDialog({
     offerChatGptAccount &&
     !driverLocks?.configKeys.has("setupMode");
   const usesChatGpt = choosesCodexAccount && codexAccount === "chatgpt";
+  const choosesClaudeAccount =
+    driver === CLAUDE_DRIVER_KIND && !driverLocks?.configKeys.has("homePath");
+  const claudeAccountChoice =
+    claudeAccount ??
+    (hasSignedInAccount([{ providers: serverProviders }], driver) ? "new" : "manual");
+  const addsClaudeAccount = choosesClaudeAccount && claudeAccountChoice === "new";
 
   const close = () => {
     closed.current = true;
@@ -455,7 +494,14 @@ export function AddProviderInstanceDialog({
     const result = await persistProviderInstance({
       operation: "create",
       instanceId: id,
-      instance: newProviderInstance({ ...draft, driver, label }),
+      instance: newProviderInstance({
+        ...draft,
+        ...(addsClaudeAccount
+          ? { config: { homePath: CLAUDE_ACCOUNT_HOME_PREFIX + randomUUID() } }
+          : {}),
+        driver,
+        label,
+      }),
     });
     setIsSaving(false);
     if (result._tag === "Failure") {
@@ -477,11 +523,12 @@ export function AddProviderInstanceDialog({
     }
     onCreated?.(id, driver);
     if (
-      signInAfterAdding &&
       !closed.current &&
-      (driver === CODEX_DRIVER_KIND || choice.kind === "agent" || choice.kind === "agentId")
+      (addsClaudeAccount ||
+        (signInAfterAdding &&
+          (driver === CODEX_DRIVER_KIND || choice.kind === "agent" || choice.kind === "agentId")))
     ) {
-      setCreated({ instanceId: id, name });
+      setCreated({ instanceId: id, name, autoStart: addsClaudeAccount });
       return;
     }
     toastManager.add({ type: "success", title: gt`${{ provider: name }} added` });
@@ -550,6 +597,7 @@ export function AddProviderInstanceDialog({
               environmentId={environmentId}
               environmentLabel={environmentLabel}
               instanceId={created.instanceId}
+              autoStart={created.autoStart}
               onFinish={close}
             />
           </>
@@ -639,6 +687,9 @@ export function AddProviderInstanceDialog({
                     environmentLabel={environmentLabel}
                     onChange={setCodexAccount}
                   />
+                ) : null}
+                {choosesClaudeAccount ? (
+                  <ClaudeAccountChoice value={claudeAccountChoice} onChange={setClaudeAccount} />
                 ) : null}
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
 
@@ -778,6 +829,7 @@ export function AddProviderInstanceDialog({
                             }
                           />
                           {choice.kind === "provider" &&
+                          !addsClaudeAccount &&
                           deriveProviderSettingsFields(definition, undefined, m).length > 0 ? (
                             <ProviderSettingsForm
                               definition={definition}
@@ -852,6 +904,8 @@ export function AddProviderInstanceDialog({
                     </>
                   ) : usesChatGpt ? (
                     <T>Continue</T>
+                  ) : addsClaudeAccount ? (
+                    <T>Continue to sign-in</T>
                   ) : (
                     <T>Add provider</T>
                   )}

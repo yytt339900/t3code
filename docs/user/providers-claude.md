@@ -13,7 +13,9 @@ Click **Set up** next to Claude Code on the Welcome page, or open Claude Code in
 
 ## Multiple accounts and presets
 
-In the desktop or web app, go to **Settings → Providers → Add provider → Claude → Add Claude account**. Give it a name and choose **Continue to sign-in**. T3 Code creates a separate configuration folder on the selected server and starts Claude Code's sign-in. Choose the other account in your browser. If the browser is already signed in, copy the sign-in link and open it in a private window. For a remote server, paste the code from Claude into the sign-in dialog.
+In the desktop or web app, go to **Settings → Providers → Add provider** and pick **Claude**. If no Claude account is signed in yet, choose **Add Claude account** on the next step. Give it a name and choose **Continue to sign-in**. T3 Code creates a separate configuration folder on the selected server and starts Claude Code's sign-in. Choose the other account in your browser. If the browser is already signed in, copy the sign-in link and open it in a private window. For a remote server, paste the code from Claude into the sign-in dialog.
+
+Models you hide and the order you set apply to all your Claude accounts.
 
 To use an existing login or a router preset, choose **Configure manually** instead. You can also prepare separate `CLAUDE_CONFIG_DIR` directories from a terminal:
 
