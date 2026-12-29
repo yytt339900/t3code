@@ -85,6 +85,20 @@ describe("resolvePromptSuggestionRequest", () => {
     assert.deepEqual(request({ dedicated, driver: "codex" })?.modelSelection, dedicated);
   });
 
+  it("keeps the triggering user message when a long turn emits more than 8 assistant messages", () => {
+    const manyReplies: ReadonlyArray<Message> = Array.from({ length: 12 }, (_, index) => ({
+      role: "assistant",
+      text: `Progress update ${index + 1}`,
+      createdBy: "agent",
+      attachments: [],
+    }));
+    const resolved = request({ recentMessages: manyReplies, sentMessage: asked });
+    assert.isNotNull(resolved);
+    assert.include(resolved?.prompt ?? "", "<user>\nFix the login bug\n</user>");
+    assert.include(resolved?.prompt ?? "", "<assistant>\nProgress update 12\n</assistant>");
+    assert.notInclude(resolved?.prompt ?? "", "Progress update 1\n");
+  });
+
   it.each([
     { agent: "codex", predicts: false },
     { agent: "claudeAgent", predicts: false },

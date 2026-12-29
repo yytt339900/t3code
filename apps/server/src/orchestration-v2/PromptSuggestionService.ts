@@ -49,6 +49,8 @@ type RequestThread = Pick<OrchestrationV2AppThread, "deletedAt"> &
 /** Their adapters emit `prompt_suggestion.updated` while no dedicated model is set. */
 const PREDICTS_OWN_NEXT_PROMPT: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
 const MAX_TRANSCRIPT_MESSAGES = 8;
+/** Fetch extra messages so trailing notifications or multi-message turns don't crowd out the exchange. */
+const RECENT_MESSAGE_FETCH_LIMIT = 32;
 const MAX_TRANSCRIPT_MESSAGE_CHARS = 1_500;
 const MAX_SUGGESTION_CHARS = 200;
 /** One entry per thread that completed a run; a restart loses them. */
@@ -92,12 +94,19 @@ const userWords = (message: TranscriptMessage) =>
 function buildPromptSuggestionPrompt(
   messages: ReadonlyArray<TranscriptMessage>,
   whenUnclear: keyof typeof WHEN_UNCLEAR,
+  fallbackUserMessage?: TranscriptMessage,
 ): string | null {
-  const transcript = messages
-    .filter(
-      (message) => userWords(message) || (message.role === "assistant" && !message.notification),
-    )
-    .slice(-MAX_TRANSCRIPT_MESSAGES);
+  const filtered = messages.filter(
+    (message) => userWords(message) || (message.role === "assistant" && !message.notification),
+  );
+  let transcript = filtered.slice(-MAX_TRANSCRIPT_MESSAGES);
+  if (
+    !transcript.some(userWords) &&
+    fallbackUserMessage !== undefined &&
+    userWords(fallbackUserMessage)
+  ) {
+    transcript = [fallbackUserMessage, ...filtered.slice(-(MAX_TRANSCRIPT_MESSAGES - 1))];
+  }
   if (!transcript.some(userWords) || !transcript.some((message) => message.role === "assistant")) {
     return null;
   }
@@ -158,7 +167,7 @@ export function resolvePromptSuggestionRequest(
         const prompt =
           input.dedicated === null && predictsOwn
             ? null
-            : buildPromptSuggestionPrompt(input.recentMessages, "skip");
+            : buildPromptSuggestionPrompt(input.recentMessages, "skip", sentMessage);
         if (prompt !== null) {
           return {
             prompt,
@@ -204,7 +213,7 @@ export const make = Effect.gen(function* () {
     projections
       .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
-        recentMessageLimit: MAX_TRANSCRIPT_MESSAGES,
+        recentMessageLimit: RECENT_MESSAGE_FETCH_LIMIT,
       })
       .pipe(Effect.map(({ messages }) => messages));
 
@@ -243,13 +252,16 @@ export const make = Effect.gen(function* () {
       if (run === null || !SETTLED_RUN_STATUSES.has(run.status)) {
         return yield* requestError("Wait for the current turn to finish.");
       }
-      const prompt = buildPromptSuggestionPrompt(yield* recentMessages(threadId), "guess");
+      const [recent, { messages: sent }] = yield* Effect.all([
+        recentMessages(threadId),
+        projections.getThreadRecords(threadId, ["messages"], {
+          messageIds: [run.userMessageId],
+        }),
+      ]);
+      const prompt = buildPromptSuggestionPrompt(recent, "guess", sent[0]);
       if (prompt === null) {
         return yield* requestError("This thread has no reply to suggest from yet.");
       }
-      const { messages: sent } = yield* projections.getThreadRecords(threadId, ["messages"], {
-        messageIds: [run.userMessageId],
-      });
       const { promptSuggestionModelSelection } = yield* settings.getSettings;
       const modelSelection =
         promptSuggestionModelSelection ??
