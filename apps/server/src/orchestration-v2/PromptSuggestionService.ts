@@ -100,12 +100,20 @@ function buildPromptSuggestionPrompt(
     (message) => userWords(message) || (message.role === "assistant" && !message.notification),
   );
   let transcript = filtered.slice(-MAX_TRANSCRIPT_MESSAGES);
-  if (
-    !transcript.some(userWords) &&
-    fallbackUserMessage !== undefined &&
-    userWords(fallbackUserMessage)
-  ) {
-    transcript = [fallbackUserMessage, ...filtered.slice(-(MAX_TRANSCRIPT_MESSAGES - 1))];
+  if (!transcript.some(userWords)) {
+    const latestUser =
+      filtered.findLast(userWords) ??
+      (fallbackUserMessage !== undefined && userWords(fallbackUserMessage)
+        ? fallbackUserMessage
+        : undefined);
+    if (latestUser !== undefined) {
+      transcript = [
+        latestUser,
+        ...filtered
+          .filter((message) => message !== latestUser)
+          .slice(-(MAX_TRANSCRIPT_MESSAGES - 1)),
+      ];
+    }
   }
   if (!transcript.some(userWords) || !transcript.some((message) => message.role === "assistant")) {
     return null;
@@ -258,7 +266,19 @@ export const make = Effect.gen(function* () {
           messageIds: [run.userMessageId],
         }),
       ]);
-      const prompt = buildPromptSuggestionPrompt(recent, "guess", sent[0]);
+      let fallbackUser = sent[0];
+      if ((fallbackUser === undefined || !userWords(fallbackUser)) && !recent.some(userWords)) {
+        const { messages: recentUsers } = yield* projections.getThreadRecords(
+          threadId,
+          ["messages"],
+          {
+            messageRoles: ["user"],
+            recentMessageLimit: MAX_REQUEST_RUNS,
+          },
+        );
+        fallbackUser = recentUsers.findLast(userWords);
+      }
+      const prompt = buildPromptSuggestionPrompt(recent, "guess", fallbackUser);
       if (prompt === null) {
         return yield* requestError("This thread has no reply to suggest from yet.");
       }

@@ -99,6 +99,33 @@ describe("resolvePromptSuggestionRequest", () => {
     assert.notInclude(resolved?.prompt ?? "", "Progress update 1\n");
   });
 
+  it("retains the latest real user message when more than 8 assistant replies and notifications follow it", () => {
+    const manyReplies: ReadonlyArray<Message> = Array.from({ length: 12 }, (_, index) => ({
+      role: "assistant",
+      text: `Step ${index + 1}`,
+      createdBy: "agent",
+      attachments: [],
+    }));
+    const backgroundWakeup: Message = {
+      role: "user",
+      text: 'Background command "build" finished',
+      createdBy: "agent",
+      attachments: [],
+    };
+    const resolved = request({
+      recentMessages: [
+        asked,
+        ...manyReplies,
+        backgroundWakeup,
+        { ...manyReplies[11]!, text: "Done." },
+      ],
+      sentMessage: asked,
+    });
+    assert.isNotNull(resolved);
+    assert.include(resolved?.prompt ?? "", "<user>\nFix the login bug\n</user>");
+    assert.include(resolved?.prompt ?? "", "<assistant>\nDone.\n</assistant>");
+  });
+
   it.each([
     { agent: "codex", predicts: false },
     { agent: "claudeAgent", predicts: false },
@@ -298,4 +325,79 @@ it.effect("a request predicts for a stopped Codex run even when the automatic on
       assert.deepEqual(stored, { runId, text: "Run the tests" });
     }).pipe(Effect.provide(dependencies));
   }),
+);
+
+it.effect(
+  "a request still succeeds after background-command runs push the last user prompt past 8 messages",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-bg-wakeups");
+      const claude = ProviderInstanceId.make("claude-team1");
+      const backgroundWakeup: Message = {
+        role: "user",
+        text: 'Background command "rebuild" finished',
+        createdBy: "agent",
+        attachments: [],
+      };
+      const manyReplies: ReadonlyArray<Message> = Array.from({ length: 12 }, (_, index) => ({
+        role: "assistant",
+        text: `Progress update ${index + 1}`,
+        createdBy: "agent",
+        attachments: [],
+      }));
+      const prompts: Array<string> = [];
+      // oxlint-disable t3code/no-mock-soup-in-tests -- server.ts builds this service beside the orchestrator, outside the story graph.
+      const dependencies = Layer.mergeAll(
+        PromptSuggestions.layer,
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({ promptSuggestionModelSelection: null } as never),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        NodeFileSystem.layer,
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          findThread: () => Effect.succeed(rootThread as unknown as OrchestrationV2AppThread),
+          getThreadRecords: (_threadId, fields, filter) =>
+            Effect.succeed(
+              ((fields as ReadonlyArray<string>).includes("runs")
+                ? {
+                    runs: [
+                      {
+                        id: runId,
+                        ordinal: 18,
+                        status: "completed",
+                        startedAt: "2026-01-01T00:00:00.000Z",
+                        userMessageId: "message-bg-notification",
+                        modelSelection: { instanceId: claude, model: "claude-opus-5-6" },
+                      },
+                    ],
+                  }
+                : filter?.messageIds
+                  ? { messages: [backgroundWakeup] }
+                  : filter?.messageRoles?.length === 1 && filter.messageRoles[0] === "user"
+                    ? { messages: [asked, backgroundWakeup] }
+                    : {
+                        messages: [
+                          ...manyReplies,
+                          backgroundWakeup,
+                          { ...manyReplies[11]!, text: "Final summary." },
+                        ],
+                      }) as never,
+            ),
+        }),
+        Layer.mock(TextGeneration.TextGeneration)({
+          generatePromptSuggestion: ({ prompt }) => {
+            prompts.push(prompt);
+            return Effect.succeed({ suggestion: "Ship it" });
+          },
+        }),
+      );
+      // oxlint-enable t3code/no-mock-soup-in-tests
+      yield* Effect.gen(function* () {
+        const service = yield* PromptSuggestionService.make;
+        assert.deepEqual(yield* service.request(threadId), { runId, text: "Ship it" });
+        assert.lengthOf(prompts, 1);
+        assert.include(prompts[0]!, "<user>\nFix the login bug\n</user>");
+        assert.include(prompts[0]!, "<assistant>\nFinal summary.\n</assistant>");
+      }).pipe(Effect.provide(dependencies));
+    }),
 );
