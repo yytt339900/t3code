@@ -358,6 +358,9 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         consumeResetCredit: Effect.fn("wireBench.UsageLimitSources.consumeResetCredit")(() =>
           Effect.succeed({ outcome: "noCredit" as const }),
         ),
+        reauthHttpAccount: Effect.fn("wireBench.UsageLimitSources.reauthHttpAccount")(() =>
+          Effect.die("unused"),
+        ),
       }),
     ),
     Layer.effect(

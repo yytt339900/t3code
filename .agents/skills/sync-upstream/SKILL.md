@@ -37,7 +37,8 @@ Preserve these custom modules and invariants across every upstream merge:
 - **Provider Settings UI**:
   - OAuth expiry warnings & one-click inline re-login (`providerAuthExpiry.ts`, `useInlineProviderAuth.ts`, `ProviderInstanceRow.tsx`, `ProviderAuthenticationSection.tsx`, `ProviderStatusBanner.tsx`, `UsageLimitsPooled.tsx`).
   - Split text-generation tasks in Settings → Threads (`SettingsPanels.tsx`) + `TASKS` in `TextGeneratorsSettings.tsx` (including `plainLanguageTranslationModelSelection` and `promptSuggestionModelSelection`).
-  - Cross-account shared hidden models & model order (`packages/shared/src/serverSettings.ts`).
+  - "Add Claude account" with its own config folder and automatic sign-in (`ClaudeAccountChoice` in `AddProviderInstanceDialog.tsx`, `autoStart` in `ProviderWizardAuthenticationStep.tsx`, `CLAUDE_ACCOUNT_HOME_PREFIX`), and the list row's sign-in button (`QuickSignInButton` in `ProviderInstanceRow.tsx`).
+  - Cross-account shared hidden models & model order (`packages/shared/src/serverSettings.ts`: `modelListPeers`, `inheritModelPreferences`, `alignModelPreferences`), and the sentence in `ProviderModelsSection.tsx` that says so.
   - Local ZCode / Qwen branding & Usage access (`packages/shared/src/acpAgentUsage.ts`, `ProviderInstanceParts.tsx`, `ProviderInstanceDetail.tsx`, and mobile `SubagentMeta.tsx`, `ThreadHandoffRow.tsx`, `SubagentRow.tsx`, `thread-handoff-row.tsx`).
 - **Next-Prompt Suggestions (Dual-Track)**:
   - Keep upstream native prediction (`codex`, `claudeAgent`, `pi`, ACP) **and** DIY `PromptSuggestionService.ts` (`PREDICTS_OWN_NEXT_PROMPT` includes `"codex"`, `"claudeAgent"`, `"pi"`), `promptSuggestionModelSelection`, `orchestration.requestPromptSuggestion` RPC, and manual lightbulb button (`PromptSuggestionButton.tsx`).
@@ -65,6 +66,12 @@ Preserve these custom modules and invariants across every upstream merge:
   ```
 - **Heavily diverging UI files (e.g. `UsageLimitsPooled.tsx` on web & mobile)**:
   When 3-way merge produces noisy conflict hunks, inspect `git diff HEAD upstream/main -- <file>`, reset to `--ours`, and cherry-apply only the genuine upstream improvements.
+- **Files upstream deleted, split or rewrote**:
+  Taking theirs drops the fork's changes without a conflict marker. For each one, read `git diff <merge-base> HEAD -- <old file>` and port every hunk to where the code lives now, or list it as dropped in the merge commit message.
+- **Fork strings lost from the catalogs**:
+  After `i18n:generate`, a fork-only key missing from `en.json` means the UI that used it is gone. Compare with `git show HEAD:apps/web/src/i18n/translations/en.json` before committing.
+- **Fork code built on generated schemas**:
+  `packages/effect-acp/src/rpc.ts` extends generated ACP schemas. The generator can turn a `Schema.Struct` into `Schema.suspend`, whose `.fields` is `undefined`, so a spread silently drops fields.
 - **Post-merge scan of DIY-only files**:
   Scan `git diff --name-only <merge-base>..HEAD` for stale imports or renamed upstream APIs (remember: no `@t3tools/contracts` or `effect` barrel imports; check `ProviderTextGeneration` / `ProviderRegistry` / `UsageLimitSources` interface additions).
 
@@ -76,10 +83,11 @@ Preserve these custom modules and invariants across every upstream merge:
    ```
 2. Run typecheck + Effect lint by directory group (avoids Windows' 8191-char `.cmd` line limit and never runs plain `vp lint`/`vp check`):
    ```powershell
-   .\node_modules\.bin\effect-tsgo.cmd vp check --no-fmt packages/contracts/src packages/shared/src packages/client-runtime/src packages/provider-core/src packages/provider-acp/src packages/provider-acp-registry/src packages/provider-opencode/src packages/provider-pi/src
+   .\node_modules\.bin\effect-tsgo.cmd vp check --no-fmt packages/contracts/src packages/shared/src packages/client-runtime/src packages/provider-core/src packages/effect-acp/src packages/provider-acp/src packages/provider-acp-registry/src packages/provider-opencode/src packages/provider-pi/src
    .\node_modules\.bin\effect-tsgo.cmd vp check --no-fmt apps/web/src
    .\node_modules\.bin\effect-tsgo.cmd vp check --no-fmt apps/mobile/src apps/mobile-nitro/src
-   .\node_modules\.bin\effect-tsgo.cmd vp check --no-fmt apps/server/src apps/server/integration
+   .\node_modules\.bin\effect-tsgo.cmd vp check --no-fmt apps/server/src apps/server/integration apps/server/benchmarks
+   .\node_modules\.bin\vp.cmd run knip
    ```
 3. Run targeted tests on DIY & merged modules (do **not** run repo-wide `vp run -r test`):
    ```powershell
@@ -87,11 +95,16 @@ Preserve these custom modules and invariants across every upstream merge:
      packages/shared/src/accountPool.test.ts `
      packages/shared/src/usageLimits.test.ts `
      packages/shared/src/serverSettings.test.ts `
+     packages/effect-acp/src `
      packages/provider-acp-registry/src/server/askUserQuestionAcp.test.ts `
      packages/provider-core/src/server/lazyAdapter.test.ts `
      apps/server/src/orchestration-v2/AccountPool.test.ts `
      apps/server/src/orchestration-v2/PromptSuggestionService.test.ts `
      apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.test.ts `
+     apps/server/src/orchestration-v2/runtimeLayer.test.ts `
+     apps/server/src/provider/AgentContextBudget.test.ts `
+     apps/server/src/policy/ManagedPolicy.test.ts `
+     apps/server/src/serverSettings.test.ts `
      apps/server/src/textGeneration/PlainLanguageTranslation.test.ts `
      apps/server/src/usage/UsageLimitSources.test.ts `
      apps/server/src/usage/usagePricing.test.ts `
@@ -103,7 +116,16 @@ Preserve these custom modules and invariants across every upstream merge:
      apps/web/src/components/chat/providerIconUtils.test.ts `
      apps/mobile/src/lib/modelOptions.test.ts
    ```
-4. Format changed files (`vp fmt`), check `git diff --check`, and commit the merge on `diy/sync-upstream`.
+4. Run the browser tests of the DIY settings UI. Starting the browser takes a few seconds, so keep them apart from the unit tests:
+   ```powershell
+   .\node_modules\.bin\vp.cmd test run `
+     apps/web/src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx `
+     apps/web/src/components/settings/ProviderSetupSection.browser.test.tsx `
+     apps/web/src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx `
+     apps/web/src/components/usage/UsageLimitsPooled.browser.test.tsx
+   ```
+   If a test fails, run it on `upstream/main` in a separate worktree before blaming the merge.
+5. Format changed files (`vp fmt`), check `git diff --check`, and commit the merge on `diy/sync-upstream`.
 
 ## 5. Local Desktop Rebuild & Final Push
 

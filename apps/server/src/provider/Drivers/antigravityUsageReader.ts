@@ -203,8 +203,6 @@ export const antigravityCanonicalModel = (model: string) => {
   return base === "gemini-3-flash" ? "gemini-3-flash-preview" : base;
 };
 
-export const antigravityRateModel = antigravityCanonicalModel;
-
 function withCanonicalModel(record: UsageRecord): UsageRecord {
   const model = antigravityCanonicalModel(record.model);
   return model === record.model ? record : { ...record, model };
