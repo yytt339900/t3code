@@ -302,7 +302,8 @@ export const CompatAgentRpcs = RpcGroup.make(
 
 // Qwen Code reads ask_user_question answers from `answers` beside the outcome.
 const RequestPermissionResponseWithAnswers = Schema.Struct({
-  ...AcpSchema.RequestPermissionResponse.fields,
+  outcome: AcpSchema.RequestPermissionOutcome,
+  _meta: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Json))),
   answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 
