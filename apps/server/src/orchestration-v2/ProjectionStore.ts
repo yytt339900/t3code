@@ -7814,7 +7814,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR NOT ${laterReset}
                 )
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
