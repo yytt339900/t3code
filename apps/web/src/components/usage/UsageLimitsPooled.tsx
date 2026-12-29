@@ -65,7 +65,14 @@ import { Input } from "../ui/input";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import {
+  PaceIcon,
+  ResetCreditDialog,
+  barColor,
+  usePaceMark,
+  usePaceMarkCrossesText,
+  useResetCredit,
+} from "./UsageLimits";
 import { UsageProviderIcon } from "./UsageProviderIcon";
 import {
   collectExternalUsageLinks,
@@ -489,7 +496,6 @@ function SegmentTriggers({
   const timeLeft = paceRemainingPercent(window, now);
   const pacePercent = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const [segmentRef, paceMark] = usePaceMark(pacePercent);
-  const fullHeightMarker = !showAccountName && pacePercent !== null;
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
@@ -518,6 +524,7 @@ function SegmentTriggers({
   ]
     .filter(Boolean)
     .join(", ");
+  const [markRef, markCrossesText] = usePaceMarkCrossesText();
   const showRefillHatch = remaining < 100 && Boolean(reset) && refillPercent > 0;
   const hatchWidth = Math.min(100 - remaining, refillPercent);
   // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
@@ -534,6 +541,7 @@ function SegmentTriggers({
         render={
           <button
             ref={segmentRef}
+            data-pace-bar
             type="button"
             style={{ gridColumn: index, gridRow: 1 }}
             aria-label={segmentLabel}
@@ -571,26 +579,25 @@ function SegmentTriggers({
           ) : null}
           {paceMark ? (
             <span
+              key={segmentLabel}
+              ref={markRef}
               className="absolute inset-y-0 flex w-1.5 -translate-x-1/2 flex-col justify-between"
               style={paceMark.tick}
             >
-              {/* Keep the middle clear when the bar carries an account name or a segment number. */}
-              <span
-                className={cn(
-                  "flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px",
-                  fullHeightMarker && "@2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5",
-                )}
-              >
-                <span className="w-0.5 rounded-full bg-foreground" />
-              </span>
-              <span
-                className={cn(
-                  "flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
-                  fullHeightMarker && "@2xl/pool:hidden",
-                )}
-              >
-                <span className="w-0.5 rounded-full bg-foreground" />
-              </span>
+              {markCrossesText ? (
+                <>
+                  <span className="flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px">
+                    <span className="w-0.5 rounded-full bg-foreground" />
+                  </span>
+                  <span className="flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px">
+                    <span className="w-0.5 rounded-full bg-foreground" />
+                  </span>
+                </>
+              ) : (
+                <span className="flex h-full justify-center bg-background py-0.5">
+                  <span className="w-0.5 rounded-full bg-foreground" />
+                </span>
+              )}
             </span>
           ) : null}
         </div>
@@ -598,29 +605,34 @@ function SegmentTriggers({
           aria-hidden
           className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
         >
-          {index}
+          <span data-pace-text>{index}</span>
         </span>
         <div className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs @2xl/pool:flex">
           {showAccountName ? (
-            <AccountName
-              account={account}
-              className="min-w-0 truncate font-medium text-foreground"
-            />
+            <span data-pace-text className="flex min-w-0">
+              <AccountName
+                account={account}
+                className="min-w-0 truncate font-medium text-foreground"
+              />
+            </span>
           ) : null}
           {/* A single-account bar repeats the headline percentage. */}
           {blockedLabel ? (
-            <span className="min-w-0 truncate font-semibold text-foreground">{blockedLabel}</span>
+            <span data-pace-text className="min-w-0 truncate font-semibold text-foreground">
+              {blockedLabel}
+            </span>
           ) : showAccountName ? (
-            <span className="shrink-0 font-semibold text-foreground tabular-nums">
+            <span data-pace-text className="shrink-0 font-semibold text-foreground tabular-nums">
               {usageLimitDisplayPercent(remaining, showUsed)}%
             </span>
           ) : null}
           {resetsIn || credits ? (
             <span
+              data-pace-text
               className={cn(
                 "flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums",
                 // The marker uses physical left even in RTL. Keep the badge in the opposite half.
-                fullHeightMarker
+                !showAccountName && pacePercent !== null
                   ? ["max-w-[calc(50%-0.5rem)]", pacePercent > 50 ? "mr-auto" : "ml-auto"]
                   : "ms-auto",
               )}

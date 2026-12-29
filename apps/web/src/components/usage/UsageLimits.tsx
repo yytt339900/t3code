@@ -122,6 +122,33 @@ export function usePaceMark(timeLeft: number | null) {
   return [setBar, roomy ? paceMarkStyles(timeLeft) : null] as const;
 }
 
+/**
+ * Whether the pace mark given the returned ref crosses a `data-pace-text` label in its
+ * `data-pace-bar`, so the line can break there. Key the mark by the bar's text: a remount remeasures.
+ */
+export function usePaceMarkCrossesText() {
+  const [mark, setMark] = useState<HTMLElement | null>(null);
+  const [crosses, setCrosses] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- compares laid-out label and mark positions before paint and remeasures through a ResizeObserver
+  useLayoutEffect(() => {
+    const bar = mark?.closest("[data-pace-bar]");
+    if (!mark || !bar) return;
+    const labels = [...bar.querySelectorAll("[data-pace-text]")];
+    const measure = () => {
+      const { left, right } = mark.getBoundingClientRect();
+      setCrosses(
+        labels.some((label) => {
+          const box = label.getBoundingClientRect();
+          return box.width > 0 && box.left < right + 1 && box.right > left - 1;
+        }),
+      );
+    };
+    measure();
+    return observeResize([bar, ...labels], measure);
+  }, [mark]);
+  return [setMark, crosses] as const;
+}
+
 function WindowBar({
   color,
   window,

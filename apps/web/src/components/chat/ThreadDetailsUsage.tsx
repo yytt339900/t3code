@@ -49,6 +49,7 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { usePaceMarkCrossesText } from "../usage/UsageLimits";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { UsageProviderIcon } from "../usage/UsageProviderIcon";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
@@ -641,6 +642,7 @@ function LimitRow({
       ? gt`${{ label }}: ${{ left }}% left across ${{ accounts }} accounts`
       : gt`${{ label }}: ${{ left }}% left`;
   const ariaValue = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
+  const [markRef, markCrossesText] = usePaceMarkCrossesText();
   const wide = member !== undefined || label.length > 9 || label.includes("·");
   return (
     <Tooltip>
@@ -649,6 +651,7 @@ function LimitRow({
           <Link
             to="/usage"
             onClick={openUsageLimits}
+            data-pace-bar
             // A description is only read on focus, so NVDA browse mode would skip these details.
             aria-label={[
               accounts > 1 ? title : gt`${{ label }}: ${{ value: ariaValue }}`,
@@ -679,12 +682,17 @@ function LimitRow({
           />
           {tick !== null ? (
             <span
-              className="absolute inset-y-0 w-px border-y-5 border-foreground/50"
+              key={[title, ...details].join(". ")}
+              ref={markRef}
+              className={cn(
+                "absolute inset-y-0 w-px",
+                markCrossesText ? "border-y-5 border-foreground/50" : "bg-foreground/50",
+              )}
               style={{ insetInlineStart: `clamp(3px, ${tick}%, calc(100% - 4px))` }}
             />
           ) : null}
         </span>
-        <span className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
+        <span data-pace-text className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
           {label}
           {chip ? (
             <AccountChip email={chip} />
@@ -693,6 +701,7 @@ function LimitRow({
           ) : null}
         </span>
         <span
+          data-pace-text
           className={cn(
             "inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums",
             limitValueColor(tone),
