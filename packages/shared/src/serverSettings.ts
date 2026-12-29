@@ -495,6 +495,42 @@ export function inheritModelPreferences(
   return changed ? { ...next, providerModelPreferences: inherited } : next;
 }
 
+/** Joins lists that differ between accounts of one agent, saved before those accounts shared one. */
+export function alignModelPreferences(settings: ServerSettings): ServerSettings {
+  const { providerInstances, providerModelPreferences: preferences } = settings;
+  if (preferences === null) return settings;
+  const aligned = { ...preferences };
+  const done = new Set<string>();
+  let changed = false;
+  for (const id of Object.keys(providerInstances)) {
+    const instanceId = ProviderInstanceId.make(id);
+    const key = modelListKey(providerInstances, instanceId);
+    if (done.has(key)) continue;
+    done.add(key);
+    const peers = modelListPeers(providerInstances, instanceId);
+    const lists = peers.flatMap((peer) =>
+      Object.hasOwn(preferences, peer) ? [preferences[peer]!] : [],
+    );
+    if (lists.length === 0) continue;
+    const hiddenModels = [...new Set(lists.flatMap((list) => list.hiddenModels))];
+    const modelOrder = lists.find((list) => list.modelOrder.length > 0)?.modelOrder ?? [];
+    for (const peer of peers) {
+      const list = Object.hasOwn(preferences, peer) ? preferences[peer] : undefined;
+      if (
+        list !== undefined &&
+        hiddenModels.every((model) => list.hiddenModels.includes(model)) &&
+        list.modelOrder.length === modelOrder.length &&
+        list.modelOrder.every((model, index) => model === modelOrder[index])
+      ) {
+        continue;
+      }
+      aligned[peer] = { hiddenModels, modelOrder };
+      changed = true;
+    }
+  }
+  return changed ? { ...settings, providerModelPreferences: aligned } : settings;
+}
+
 function setMembership(names: readonly string[], name: string, include: boolean) {
   if (names.includes(name) === include) return names;
   return include ? [...names, name] : names.filter((entry) => entry !== name);

@@ -227,7 +227,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       assert.isUndefined(settings.providerInstances[removed]);
       assert.deepEqual(settings.favorites, [{ provider: kept, model: "sol" }]);
+      // The built-in Pi keeps the list both accounts shared.
       assert.deepEqual(settings.providerModelPreferences, {
+        [ProviderInstanceId.make("pi")]: {
+          hiddenModels: ["openai/o3"],
+          modelOrder: ["anthropic/claude-fable-5-2"],
+        },
         [kept]: { hiddenModels: ["astra"], modelOrder: [] },
       });
       assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);

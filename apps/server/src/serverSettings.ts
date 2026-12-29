@@ -57,6 +57,7 @@ import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
+  alignModelPreferences,
   inheritModelPreferences,
   setProjectMcpServer,
   deriveLegacyProjectOverrides,
@@ -1412,11 +1413,13 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = migrateProviderDisplayNames(
-      normalizeProviderInstances(
-        legacyProviders === undefined
-          ? settings
-          : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+    const loaded = alignModelPreferences(
+      migrateProviderDisplayNames(
+        normalizeProviderInstances(
+          legacyProviders === undefined
+            ? settings
+            : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+        ),
       ),
     );
     const folded = settingsFileTrusted

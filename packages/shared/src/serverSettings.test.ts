@@ -18,6 +18,7 @@ import {
 import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
+  alignModelPreferences,
   applyServerSettingsPatch,
   fallbackTextGenerationModelSelection,
   modelFavoriteChanges,
@@ -712,6 +713,28 @@ describe("synchronized model preferences", () => {
         providerInstances: { ...instances, [id("claude-new")]: claude },
       }).providerModelPreferences?.[id("claude-new")],
     ).toEqual(claudeList);
+
+    // Lists saved before accounts shared one: a missing list and a different one both catch up.
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: instances,
+      providerModelPreferences: {
+        [id("claudeAgent")]: { hiddenModels: ["opus", "haiku"], modelOrder: [] },
+        [id("qwen")]: { hiddenModels: ["max"], modelOrder: [] },
+        [id("qwen-2")]: { hiddenModels: ["plus"], modelOrder: ["plus", "max"] },
+        [id("zcode")]: { hiddenModels: ["glm"], modelOrder: [] },
+      },
+    };
+    const aligned = alignModelPreferences(settings);
+    const joinedQwen = { hiddenModels: ["max", "plus"], modelOrder: ["plus", "max"] };
+    expect(aligned.providerModelPreferences).toEqual({
+      claudeAgent: { hiddenModels: ["opus", "haiku"], modelOrder: [] },
+      "claude-team": { hiddenModels: ["opus", "haiku"], modelOrder: [] },
+      qwen: joinedQwen,
+      "qwen-2": joinedQwen,
+      zcode: { hiddenModels: ["glm"], modelOrder: [] },
+    });
+    expect(alignModelPreferences(aligned)).toBe(aligned);
   });
 
   it("migrates saved lists independently without claiming empty legacy lists", () => {
