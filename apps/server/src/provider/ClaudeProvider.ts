@@ -757,6 +757,73 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   };
 });
 
+const ClaudeCredentialsExpiry = Schema.Struct({
+  claudeAiOauth: Schema.optional(
+    Schema.Struct({
+      refreshTokenExpiresAt: Schema.optional(Schema.Number),
+    }),
+  ),
+});
+const decodeClaudeCredentialsExpiry = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ClaudeCredentialsExpiry),
+);
+const ClaudeAuthStatusExpiry = Schema.fromJsonString(
+  Schema.Struct({
+    loginExpiresAt: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+);
+const decodeClaudeAuthStatusExpiry = Schema.decodeUnknownOption(ClaudeAuthStatusExpiry);
+
+export const readClaudeAuthExpiresAt = Effect.fn("readClaudeAuthExpiresAt")(function* (
+  claudeSettings: ClaudeSettings,
+  configDir: string,
+  environment?: NodeJS.ProcessEnv,
+  cwd?: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const fromFile = yield* fileSystem.readFileString(path.join(configDir, ".credentials.json")).pipe(
+    Effect.map((content) =>
+      Option.getOrUndefined(
+        Option.flatMap(decodeClaudeCredentialsExpiry(content), (parsed) => {
+          const ms = parsed.claudeAiOauth?.refreshTokenExpiresAt;
+          return ms !== undefined && Number.isFinite(ms) && ms > 0
+            ? Option.some(DateTime.formatIso(DateTime.makeUnsafe(ms)))
+            : Option.none();
+        }),
+      ),
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (fromFile !== undefined) return fromFile;
+  if ((yield* HostProcess.Platform) !== "darwin") return undefined;
+  // macOS stores Claude OAuth credentials in Keychain rather than .credentials.json.
+  return yield* runClaudeCommand(
+    claudeSettings,
+    ["auth", "status", "--json"],
+    providerProbeEnvironment(environment ?? process.env),
+    cwd,
+  ).pipe(
+    Effect.timeoutOption(DEFAULT_TIMEOUT_MS),
+    Effect.map((result) =>
+      Option.getOrUndefined(
+        Option.flatMap(result, (command) => {
+          if (command.code !== 0) return Option.none();
+          return Option.flatMap(decodeClaudeAuthStatusExpiry(command.stdout), (status) => {
+            const raw = status.loginExpiresAt?.trim();
+            if (!raw) return Option.none();
+            const parsed = Date.parse(raw);
+            return Number.isFinite(parsed)
+              ? Option.some(DateTime.formatIso(DateTime.makeUnsafe(parsed)))
+              : Option.none();
+          });
+        }),
+      ),
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );
+});
+
 export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(function* (
   claudeSettings: ClaudeSettings,
   resolveCapabilities?: (
@@ -768,6 +835,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
   resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  resolveAuthExpiresAt?: Effect.Effect<
+    string | undefined,
+    never,
+    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+  >,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -983,6 +1055,15 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
       : undefined;
+  const usesSavedOAuth =
+    !customApiEndpoint &&
+    (capabilities.apiProvider === undefined || capabilities.apiProvider === "firstParty") &&
+    !hasApiKey(capabilities.apiKeySource) &&
+    normalizeClaudeAuthMethod(capabilities.tokenSource) !== "apiKey" &&
+    !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
+    Boolean(capabilities.subscriptionType || capabilities.tokenSource);
+  const authExpiresAt =
+    usesSavedOAuth && resolveAuthExpiresAt ? yield* resolveAuthExpiresAt : undefined;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
@@ -1000,6 +1081,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(capabilities.email ? { email: capabilities.email } : {}),
         ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
         ...(authMetadata ? authMetadata : {}),
+        ...(authExpiresAt ? { expiresAt: authExpiresAt } : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
       usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,

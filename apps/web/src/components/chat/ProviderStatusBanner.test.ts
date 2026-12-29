@@ -101,3 +101,33 @@ describe("welcomeSetupFor", () => {
     expect(welcomeSetupFor({ ...provider, setup: canSetUp })).toBe(null);
   });
 });
+
+describe("sign-in expiry banner", () => {
+  const { compatibilityAdvisory: _advisory, ...healthy } = provider;
+  const canAuth = { canInstall: true, canAuthenticate: true };
+  const baseNow = Date.parse("2026-12-28T00:00:00.000Z");
+
+  it("shows a dismissible banner within 3 days of sign-in expiry and stays quiet earlier", () => {
+    const farProvider: ServerProvider = {
+      ...healthy,
+      checkedAt: "2026-12-28T00:00:00.000Z",
+      setup: canAuth,
+      auth: { status: "authenticated", expiresAt: "2027-01-20T00:00:00.000Z" },
+    };
+    expect(getProviderStatusBannerKey(farProvider, baseNow)).toBeNull();
+
+    const expiringSoon: ServerProvider = {
+      ...farProvider,
+      auth: { status: "authenticated", expiresAt: "2026-12-29T12:00:00.000Z" },
+    };
+    const key = getProviderStatusBannerKey(expiringSoon, baseNow);
+    expect(key).not.toBeNull();
+    expect(shownAfterDismissing(expiringSoon, expiringSoon)).toBe(false);
+    expect(
+      shownAfterDismissing(expiringSoon, {
+        ...expiringSoon,
+        auth: { status: "authenticated", expiresAt: "2026-12-30T12:00:00.000Z" },
+      }),
+    ).toBe(true);
+  });
+});

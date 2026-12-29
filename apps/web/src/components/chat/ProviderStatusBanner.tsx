@@ -9,9 +9,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
-import { InfoIcon, XIcon } from "lucide-react";
+import { ExternalLinkIcon, InfoIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
+import { Input } from "../ui/input";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { welcomeGuidesInstance } from "../../onboarding/welcomePage.logic";
 import { formatProviderDriverKindLabel } from "../../providerModels";
@@ -22,6 +23,12 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  formatProviderAuthExpiry,
+  getProviderAuthExpiry,
+  type ProviderAuthExpiry,
+} from "../settings/providerAuthExpiry";
+import { useInlineProviderAuth } from "../settings/useInlineProviderAuth";
 
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;
@@ -32,7 +39,25 @@ function getIncompatibleVersion(status: ServerProvider) {
     : null;
 }
 
-export function getProviderStatusBannerKey(status: ServerProvider | null): string | null {
+function providerReferenceNow(status: ServerProvider, now?: number): number {
+  if (now !== undefined) return now;
+  const checkedAtMs = Date.parse(status.checkedAt);
+  return Number.isFinite(checkedAtMs) ? checkedAtMs : Date.now();
+}
+
+function getUrgentProviderAuthExpiry(
+  status: ServerProvider | null,
+  now?: number,
+): ProviderAuthExpiry | null {
+  if (!status || status.status !== "ready" || status.setup?.canAuthenticate !== true) return null;
+  const expiry = getProviderAuthExpiry(status.auth, providerReferenceNow(status, now));
+  return expiry?.isUrgent ? expiry : null;
+}
+
+export function getProviderStatusBannerKey(
+  status: ServerProvider | null,
+  now?: number,
+): string | null {
   if (!status || status.status === "disabled") return null;
   const incompatible = getIncompatibleVersion(status);
   if (incompatible) {
@@ -42,6 +67,10 @@ export function getProviderStatusBannerKey(status: ServerProvider | null): strin
       status.version ?? "",
       incompatible.message ?? "",
     ].join("\u0000");
+  }
+  const urgentExpiry = getUrgentProviderAuthExpiry(status, now);
+  if (urgentExpiry) {
+    return [status.instanceId, "auth-expiring", urgentExpiry.expiresAt].join("\u0000");
   }
   if (status.status === "ready") return null;
   // Antigravity validates credentials at session start; unknown restart auth is not failure.
@@ -152,6 +181,152 @@ export function getProviderStatusMessage(
       : resolve(msg`${{ provider: providerName }} provider has limited availability.`);
 }
 
+function InlineProviderSignInBanner({
+  environmentId,
+  status,
+  providerName,
+  computer,
+  urgentExpiry,
+  onOpenSettings,
+  onDismiss,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly status: ServerProvider;
+  readonly providerName: string;
+  readonly computer: string;
+  readonly urgentExpiry: ProviderAuthExpiry | null;
+  readonly onOpenSettings: () => void;
+  readonly onDismiss: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [callbackCode, setCallbackCode] = useState("");
+  const auth = useInlineProviderAuth({
+    environmentId,
+    instanceId: status.instanceId,
+    onFallbackToSettings: onOpenSettings,
+  });
+
+  const isExpiring = urgentExpiry !== null;
+  const title = isExpiring
+    ? gt`${{ provider: providerName }}: ${{ summary: formatProviderAuthExpiry(urgentExpiry, messages) }}`
+    : gt`${{ provider: providerName }} is not signed in on ${{ computer }}`;
+  const description = auth.error
+    ? auth.error
+    : auth.active
+      ? auth.auth?.phase === "verifying"
+        ? gt`Checking your account…`
+        : auth.acceptsCallback
+          ? gt`Finish authorization in your browser, then paste the code below.`
+          : gt`Finish signing in in your browser.`
+      : isExpiring
+        ? gt`Renew sign-in to keep using it without interruption.`
+        : gt`Sign in to use it here.`;
+
+  return (
+    <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
+      <Alert
+        variant={isExpiring ? "warning" : undefined}
+        role="status"
+        surface="glass"
+        controlAlignment="first-line"
+      >
+        <InfoIcon />
+        <AlertTitle>{title}</AlertTitle>
+        <AlertDescription>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className={auth.error ? "text-destructive" : undefined}>{description}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {auth.url ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={auth.pending}
+                    onClick={() => void auth.openBrowser()}
+                  >
+                    <T>Open browser</T>
+                    <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+                  </Button>
+                ) : null}
+                {auth.active ? (
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    disabled={auth.pending}
+                    onClick={() => void auth.cancel()}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                ) : (
+                  <Button
+                    size="xs"
+                    disabled={auth.pending || !auth.canManageProviders}
+                    onClick={() => void auth.start()}
+                  >
+                    {isExpiring ? gt`Renew sign-in` : gt`Sign in`}
+                  </Button>
+                )}
+                <InlineButton onClick={onOpenSettings}>
+                  <T>Provider settings</T>
+                </InlineButton>
+              </div>
+            </div>
+            {auth.acceptsCallback ? (
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void auth.submitCallback(callbackCode).then((sent) => {
+                    if (sent) setCallbackCode("");
+                  });
+                }}
+              >
+                <Input
+                  size="sm"
+                  type={status.driver === "claudeAgent" ? "password" : "url"}
+                  autoComplete="off"
+                  value={callbackCode}
+                  disabled={auth.pending}
+                  maxLength={16_384}
+                  placeholder={
+                    status.driver === "claudeAgent"
+                      ? gt`Paste the code from claude.ai`
+                      : gt`Paste callback URL`
+                  }
+                  onChange={(event) => setCallbackCode(event.target.value)}
+                />
+                <Button
+                  type="submit"
+                  size="xs"
+                  variant="outline"
+                  disabled={auth.pending || !callbackCode.trim()}
+                >
+                  <T>Continue</T>
+                </Button>
+              </form>
+            ) : null}
+          </div>
+        </AlertDescription>
+        <AlertAction>
+          <Button
+            aria-label={
+              isExpiring
+                ? gt`Dismiss ${{ provider: providerName }} sign-in expiry warning`
+                : gt`Dismiss ${{ provider: providerName }} setup`
+            }
+            onClick={onDismiss}
+            size="icon-xs"
+            variant="ghost-muted"
+          >
+            <XIcon />
+          </Button>
+        </AlertAction>
+      </Alert>
+    </div>
+  );
+}
+
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   environmentId,
   onDismiss,
@@ -194,7 +369,18 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   const setup = canManageProviders ? welcomeSetupFor(status) : null;
+  const urgentExpiry = canManageProviders ? getUrgentProviderAuthExpiry(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
+  const openProviderSettings = () => {
+    if (onOpenProviderSetup) {
+      onOpenProviderSetup(status.instanceId);
+      return;
+    }
+    void navigate({
+      to: "/settings/providers",
+      search: { environmentId, instanceId: status.instanceId },
+    });
+  };
   const openSetup = () => {
     const policy = appAtomRegistry.get(
       serverEnvironment.configValueAtom(environmentId),
@@ -213,26 +399,32 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       void navigate({ to: "/settings/providers", search: { environmentId, instanceId } });
     }
   };
-  if (setup !== null) {
-    const computer =
-      environments.find((environment) => environment.environmentId === environmentId)?.label ??
-      gt`this computer`;
+  const computer =
+    environments.find((environment) => environment.environmentId === environmentId)?.label ??
+    gt`this computer`;
+  if (setup === "signIn" || urgentExpiry !== null) {
+    return (
+      <InlineProviderSignInBanner
+        key={`${environmentId}:${status.instanceId}`}
+        environmentId={environmentId}
+        status={status}
+        providerName={providerName}
+        computer={computer}
+        urgentExpiry={urgentExpiry}
+        onOpenSettings={openProviderSettings}
+        onDismiss={onDismiss}
+      />
+    );
+  }
+  if (setup === "install") {
     return (
       <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
         <Alert role="status" surface="glass" controlAlignment="first-line">
           <InfoIcon />
-          <AlertTitle>
-            {setup === "install"
-              ? gt`${{ provider: providerName }} is not set up on ${{ computer }}`
-              : gt`${{ provider: providerName }} is not signed in on ${{ computer }}`}
-          </AlertTitle>
+          <AlertTitle>{gt`${{ provider: providerName }} is not set up on ${{ computer }}`}</AlertTitle>
           <AlertDescription>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span>
-                {setup === "install"
-                  ? gt`Install it and sign in. It takes about a minute.`
-                  : gt`Sign in to use it here.`}
-              </span>
+              <span>{gt`Install it and sign in. It takes about a minute.`}</span>
               <Button size="xs" onClick={openSetup}>
                 {gt`Set up ${{ provider: providerName }}`}
               </Button>

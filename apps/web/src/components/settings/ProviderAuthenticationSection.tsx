@@ -18,17 +18,20 @@ import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "rea
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { usePrimarySettings } from "../../hooks/useSettings";
 import { isWebUrl } from "../../browser/webUrl";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { formatProviderAuthExpiry, getProviderAuthExpiry } from "./providerAuthExpiry";
 import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
@@ -49,8 +52,11 @@ export function ProviderAuthenticationSection({
   readonly autoStartClaude?: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const [mountedNow] = useState(() => Date.now());
   const target = { environmentId, input: { instanceId } };
-  const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
+  const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), messages);
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, commands);
@@ -75,6 +81,22 @@ export function ProviderAuthenticationSection({
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
+  const checkedAtMs = Date.parse(provider.checkedAt);
+  const referenceNow = Number.isFinite(checkedAtMs)
+    ? Math.max(mountedNow, checkedAtMs)
+    : mountedNow;
+  const authExpiry =
+    signedIn && !active ? getProviderAuthExpiry(provider.auth, referenceNow) : null;
+  const expirySummary = authExpiry ? formatProviderAuthExpiry(authExpiry, messages) : null;
+  const expiryTimestamp = authExpiry
+    ? formatUpcomingTimestamp(
+        authExpiry.expiresAt,
+        timestampFormat,
+        referenceNow,
+        undefined,
+        messages,
+      )
+    : null;
   const isDiscovering =
     provider.driver === "acpRegistry" &&
     !active &&
@@ -263,6 +285,19 @@ export function ProviderAuthenticationSection({
           <p role="status" className="[overflow-wrap:anywhere]">
             {statusMessage}
           </p>
+        ) : expirySummary ? (
+          <p
+            role="status"
+            className={
+              authExpiry?.isExpiringSoon
+                ? "text-warning [overflow-wrap:anywhere]"
+                : "text-muted-foreground [overflow-wrap:anywhere]"
+            }
+          >
+            {expiryTimestamp
+              ? gt`${{ summary: expirySummary }} (${{ timestamp: expiryTimestamp }})`
+              : expirySummary}
+          </p>
         ) : undefined
       }
       control={
@@ -371,7 +406,9 @@ export function ProviderAuthenticationSection({
                 onClick={() => void signIn()}
               >
                 {signedIn
-                  ? gt`Change account`
+                  ? authExpiry?.isExpiringSoon
+                    ? gt`Renew sign-in`
+                    : gt`Change account`
                   : auth?.phase === "failed" || auth?.phase === "cancelled"
                     ? usesCredentials
                       ? gt`Retry connection`

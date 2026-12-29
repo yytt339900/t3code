@@ -92,6 +92,8 @@ import {
   getProviderVersionLabel,
   providerAuthLabel,
 } from "./providerStatus";
+import { formatProviderAuthExpiryShort, getProviderAuthExpiry } from "./providerAuthExpiry";
+import { useInlineProviderAuth } from "./useInlineProviderAuth";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -838,6 +840,59 @@ function useCustomModelSaves(
   return [current, update] as const;
 }
 
+function QuickProviderSignInButton({
+  environmentId,
+  instanceId,
+  providerName,
+  isExpiringSoon,
+  onSelect,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly providerName: string;
+  readonly isExpiringSoon: boolean;
+  readonly onSelect: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const auth = useInlineProviderAuth({
+    environmentId,
+    instanceId,
+    fallbackOnCallback: true,
+    onFallbackToSettings: onSelect,
+  });
+  if (!auth.canManageProviders) return null;
+  const label = auth.active
+    ? auth.url
+      ? gt`Open browser`
+      : gt`Signing in…`
+    : isExpiringSoon
+      ? gt`Renew`
+      : gt`Sign in`;
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="outline"
+      disabled={auth.pending || (auth.active && !auth.url)}
+      aria-label={
+        isExpiringSoon
+          ? gt`Renew sign-in for ${{ provider: providerName }}`
+          : gt`Sign in to ${{ provider: providerName }}`
+      }
+      onClick={(event) => {
+        event.stopPropagation();
+        if (auth.active && auth.url) {
+          void auth.openBrowser();
+        } else if (!auth.active) {
+          void auth.start();
+        }
+      }}
+    >
+      {label}
+    </Button>
+  );
+}
+
 /** Unknown drivers stay read-only to preserve fork config. projectOverride switches affect only the
  * project, not instance.enabled. */
 export function ProviderInstanceCard({
@@ -873,9 +928,18 @@ export function ProviderInstanceCard({
 }: ProviderInstanceCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const [mountedNow] = useState(() => Date.now());
   const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
+  const checkedAtMs = liveProvider ? Date.parse(liveProvider.checkedAt) : Number.NaN;
+  const referenceNow = Number.isFinite(checkedAtMs)
+    ? Math.max(mountedNow, checkedAtMs)
+    : mountedNow;
+  const authExpiry = enabled ? getProviderAuthExpiry(liveProvider?.auth, referenceNow) : null;
+  const isAuthExpiringSoon = Boolean(authExpiry?.isExpiringSoon);
+  const authExpiryShort =
+    authExpiry && isAuthExpiringSoon ? formatProviderAuthExpiryShort(authExpiry, m) : null;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
   const summary = enabled
@@ -1103,7 +1167,19 @@ export function ProviderInstanceCard({
   const statusDotNode =
     statusKey === "warning" || statusKey === "error" ? (
       <span className={cn("size-1.5 shrink-0 rounded-full", statusStyle.dot)} aria-hidden />
+    ) : isAuthExpiringSoon ? (
+      <span
+        className={cn("size-1.5 shrink-0 rounded-full", PROVIDER_STATUS_STYLES.warning.dot)}
+        aria-hidden
+      />
     ) : null;
+  const needsQuickSignIn =
+    !readOnly &&
+    enabled &&
+    environmentId !== undefined &&
+    liveProvider?.installed === true &&
+    liveProvider.setup?.canAuthenticate === true &&
+    (liveProvider.auth.status === "unauthenticated" || isAuthExpiringSoon);
   const needsAttention = statusKey === "warning" || statusKey === "error";
   const statusDiagnostic = hasCompatibilityWarning && needsAttention ? summary.detail : null;
   const inlineStatusDetail = hasCompatibilityWarning
@@ -1284,7 +1360,11 @@ export function ProviderInstanceCard({
                   ) : (
                     <>
                       {summary.headline}
-                      {needsAttention && inlineStatusDetail ? ` · ${inlineStatusDetail}` : null}
+                      {needsAttention && inlineStatusDetail
+                        ? ` · ${inlineStatusDetail}`
+                        : authExpiryShort
+                          ? ` · ${authExpiryShort}`
+                          : null}
                     </>
                   )}
                 </span>
@@ -1292,7 +1372,16 @@ export function ProviderInstanceCard({
             </span>
           </span>
         </div>
-        <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto">
+        <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1.5 *:pointer-events-auto">
+          {needsQuickSignIn && environmentId !== undefined ? (
+            <QuickProviderSignInButton
+              environmentId={environmentId}
+              instanceId={instanceId}
+              providerName={displayName}
+              isExpiringSoon={isAuthExpiringSoon}
+              onSelect={onSelect}
+            />
+          ) : null}
           {projectOverride?.value !== undefined ? (
             <span className="flex items-center">
               <ProjectOverrideInheritance

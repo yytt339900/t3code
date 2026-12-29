@@ -1,4 +1,10 @@
-import { AuthProvidersManageScope } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaPools,
@@ -45,8 +51,15 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
+import {
+  formatProviderAuthExpiry,
+  getProviderAuthExpiry,
+  type ProviderAuthExpiry,
+} from "../settings/providerAuthExpiry";
+import { useInlineProviderAuth } from "../settings/useInlineProviderAuth";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -897,17 +910,215 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
+interface ProviderAuthAttention {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly displayName: string;
+  readonly accentColor?: string | undefined;
+  readonly reason: "unauthenticated" | "expiring";
+  readonly expiry: ProviderAuthExpiry | null;
+}
+
+function collectProviderAuthAttention(
+  presentations: Parameters<typeof collectLimitAccounts>[0],
+  now: number,
+): readonly ProviderAuthAttention[] {
+  const items: ProviderAuthAttention[] = [];
+  for (const [environmentId, presentation] of presentations) {
+    const environmentLabel = presentation.entry.target.label;
+    for (const provider of presentation.serverConfig?.providers ?? []) {
+      if (!provider.enabled || !provider.installed || provider.setup?.canAuthenticate !== true) {
+        continue;
+      }
+      const isUnauthenticated = provider.auth.status === "unauthenticated";
+      const expiry = getProviderAuthExpiry(provider.auth, now);
+      if (!isUnauthenticated && !expiry?.isExpiringSoon) continue;
+      items.push({
+        key: `${environmentId}:${provider.instanceId}`,
+        environmentId,
+        environmentLabel,
+        instanceId: provider.instanceId,
+        driver: provider.driver,
+        displayName:
+          provider.displayName?.trim() ||
+          providerClients.get(provider.driver)?.label ||
+          String(provider.driver),
+        ...(provider.accentColor
+          ? { accentColor: normalizeProviderAccentColor(provider.accentColor) }
+          : {}),
+        reason: isUnauthenticated ? "unauthenticated" : "expiring",
+        expiry,
+      });
+    }
+  }
+  return items;
+}
+
+function ProviderAuthAttentionCard({
+  item,
+  multiEnvironment,
+}: {
+  readonly item: ProviderAuthAttention;
+  readonly multiEnvironment: boolean;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const navigate = useNavigate();
+  const [callbackCode, setCallbackCode] = useState("");
+  const auth = useInlineProviderAuth({
+    environmentId: item.environmentId,
+    instanceId: item.instanceId,
+    onFallbackToSettings: () => {
+      void navigate({
+        to: "/settings/providers",
+        search: { environmentId: item.environmentId, instanceId: item.instanceId },
+      });
+    },
+  });
+
+  const isExpiring = item.reason === "expiring" && item.expiry !== null;
+  const heading = multiEnvironment
+    ? `${item.displayName} · ${item.environmentLabel}`
+    : item.displayName;
+  const statusLine = auth.active
+    ? auth.auth?.phase === "verifying"
+      ? gt`Checking your account…`
+      : gt`Waiting for sign-in…`
+    : isExpiring
+      ? formatProviderAuthExpiry(item.expiry, messages)
+      : gt`Not signed in`;
+  const detail =
+    auth.error ??
+    (auth.active
+      ? auth.acceptsCallback
+        ? gt`Complete authorization in your browser, then paste the code below.`
+        : gt`Complete authorization in your browser. Limits will refresh automatically.`
+      : isExpiring
+        ? gt`Renew sign-in now to avoid an interruption.`
+        : gt`Sign in again to use this account and refresh subscription limits.`);
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-border/60 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <PoolDriverIcon
+              driver={item.driver}
+              displayName={item.displayName}
+              accentColor={item.accentColor}
+              showBadge={Boolean(item.accentColor)}
+              indicatorBackground="var(--background)"
+            />
+            <span className="text-sm font-medium text-foreground">{heading}</span>
+            <span
+              className={cn(
+                "text-xs font-medium",
+                isExpiring && !auth.active ? "text-warning" : "text-destructive",
+              )}
+            >
+              {statusLine}
+            </span>
+          </div>
+          <p className={cn("text-xs", auth.error ? "text-destructive" : "text-muted-foreground")}>
+            {detail}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {auth.url ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={auth.pending}
+              onClick={() => void auth.openBrowser()}
+            >
+              <T>Open browser</T>
+              <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+            </Button>
+          ) : null}
+          {auth.active ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={auth.pending}
+              onClick={() => void auth.cancel()}
+            >
+              <T>Cancel</T>
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              variant={isExpiring ? "outline" : "default"}
+              disabled={auth.pending || !auth.canManageProviders}
+              onClick={() => void auth.start()}
+            >
+              <RefreshCwIcon className="size-3.5" aria-hidden="true" />
+              {auth.pending ? (
+                <T>Starting…</T>
+              ) : isExpiring ? (
+                <T>Renew sign-in</T>
+              ) : (
+                <T>Sign in again</T>
+              )}
+            </Button>
+          )}
+        </div>
+      </div>
+      {auth.acceptsCallback ? (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void auth.submitCallback(callbackCode).then((sent) => {
+              if (sent) setCallbackCode("");
+            });
+          }}
+        >
+          <Input
+            size="sm"
+            type={item.driver === "claudeAgent" ? "password" : "url"}
+            autoComplete="off"
+            value={callbackCode}
+            disabled={auth.pending}
+            maxLength={16_384}
+            placeholder={
+              item.driver === "claudeAgent"
+                ? gt`Paste the code from claude.ai`
+                : gt`Paste callback URL`
+            }
+            onChange={(event) => setCallbackCode(event.target.value)}
+          />
+          <Button
+            type="submit"
+            size="xs"
+            variant="outline"
+            disabled={auth.pending || !callbackCode.trim()}
+          >
+            <T>Continue</T>
+          </Button>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
 function PoolSection({
   pool,
   now,
   label: explicitLabel,
   reauth,
+  authAlerts = [],
+  multiEnvironment = false,
   links = [],
 }: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly label?: string | undefined;
   readonly reauth?: HttpQuotaReauthAction | null | undefined;
+  readonly authAlerts?: readonly ProviderAuthAttention[];
+  readonly multiEnvironment?: boolean;
   readonly links?: readonly ExternalUsageLink[];
 }) {
   const color = barColor(pool.driver);
@@ -944,6 +1155,9 @@ function PoolSection({
         );
       })}
       {reauth && windows.length === 0 ? <HttpQuotaReauthCard reauth={reauth} /> : null}
+      {authAlerts.map((item) => (
+        <ProviderAuthAttentionCard key={item.key} item={item} multiEnvironment={multiEnvironment} />
+      ))}
     </section>
   );
 }
@@ -961,6 +1175,18 @@ export function UsageLimitsPooled({
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const httpPools = collectHttpQuotaPools(presentations, now);
   const allPools = [...pools, ...httpPools.map((entry) => entry.pool)];
+  const authAlerts = collectProviderAuthAttention(presentations, now);
+  const multiEnvironment = presentations.size > 1;
+  const unplacedAuthAlertsByDriver = (() => {
+    const grouped = new Map<ProviderDriverKind, ProviderAuthAttention[]>();
+    for (const alert of authAlerts) {
+      if (pools.some((pool) => pool.driver === alert.driver)) continue;
+      const existing = grouped.get(alert.driver);
+      if (existing) existing.push(alert);
+      else grouped.set(alert.driver, [alert]);
+    }
+    return [...grouped.entries()];
+  })();
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const unplacedLinks = externalLinks.filter(
@@ -970,6 +1196,7 @@ export function UsageLimitsPooled({
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
       httpPools.length === 0 &&
+      authAlerts.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -982,10 +1209,36 @@ export function UsageLimitsPooled({
             <PoolSection
               pool={pool}
               now={now}
+              authAlerts={authAlerts.filter((item) => item.driver === pool.driver)}
+              multiEnvironment={multiEnvironment}
               links={externalLinks.filter((link) => link.driver === pool.driver)}
             />
           </Fragment>
         ))}
+        {unplacedAuthAlertsByDriver.map(([driver, alerts]) => {
+          const driverLabel = providerClients.get(driver)?.label ?? String(driver);
+          return (
+            <section key={`auth-attention:${driver}`} className="flex flex-col gap-3">
+              <div className="flex items-center gap-1">
+                <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+                  <PoolDriverIcon
+                    driver={driver}
+                    displayName={driverLabel}
+                    indicatorBackground="var(--background)"
+                  />
+                  {driverLabel}
+                </h2>
+              </div>
+              {alerts.map((item) => (
+                <ProviderAuthAttentionCard
+                  key={item.key}
+                  item={item}
+                  multiEnvironment={multiEnvironment}
+                />
+              ))}
+            </section>
+          );
+        })}
         {httpPools.map((entry) => (
           <Fragment key={entry.key}>
             <PoolSection pool={entry.pool} label={entry.label} reauth={entry.reauth} now={now} />

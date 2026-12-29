@@ -50,7 +50,11 @@ import {
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
-import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
+import {
+  checkClaudeProviderStatus,
+  probeClaudeWorkspaceSnapshot,
+  readClaudeAuthExpiresAt,
+} from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -3270,6 +3274,59 @@ it.layer(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
             if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
+    it.effect("exposes saved Claude OAuth expiry from .credentials.json", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-auth-expiry-" });
+        const expiresAtMs = Date.parse("2027-01-27T23:24:27.586Z");
+        yield* fs.writeFileString(
+          path.join(configDir, ".credentials.json"),
+          JSON.stringify({
+            claudeAiOauth: {
+              accessToken: "tok",
+              refreshToken: "ref",
+              refreshTokenExpiresAt: expiresAtMs,
+            },
+          }),
+        );
+        const settings = { ...defaultClaudeSettings, homePath: configDir };
+        const resolveExpiresAt = readClaudeAuthExpiresAt(settings, configDir, {});
+
+        const oauthStatus = yield* checkClaudeProviderStatus(
+          settings,
+          claudeCapabilities({ subscriptionType: "max", tokenSource: "oauth" }),
+          {},
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          resolveExpiresAt,
+        );
+        assert.strictEqual(oauthStatus.auth.expiresAt, "2027-01-27T23:24:27.586Z");
+
+        const apiKeyStatus = yield* checkClaudeProviderStatus(
+          settings,
+          claudeCapabilities({ apiKeySource: "env", tokenSource: "apiKey" }),
+          {},
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          resolveExpiresAt,
+        );
+        assert.strictEqual(apiKeyStatus.auth.expiresAt, undefined);
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.358\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),

@@ -86,6 +86,8 @@ export const ServerProviderAuth = Schema.Struct({
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** Origin of the custom endpoint the instance sends its requests to. */
   endpoint: Schema.optional(TrimmedNonEmptyString),
+  /** When the saved OAuth sign-in expires and requires interactive re-authentication. */
+  expiresAt: Schema.optional(IsoDateTime),
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
 
